@@ -804,7 +804,21 @@ async function restoreAutoSessionOnStartup() {
       tokenExpiresAt = Date.now() + (refreshed.expiresIn || 3600) * 1000 - 60000;
     }
     const userKey = SymmetricCryptoKey.fromB64(data.userKeyB64);
-    const syncData = await api.sync(accessToken);
+    let syncData;
+    try {
+      syncData = await api.sync(accessToken);
+    } catch (err) {
+      // 令牌被服务端提前吊销：有 refreshToken 时刷新一次再重试，不轻易丢掉本机会话
+      if (err instanceof ApiError && err.status === 401 && refreshToken) {
+        const refreshed = await api.refresh(refreshToken);
+        accessToken = refreshed.accessToken;
+        refreshToken = refreshed.refreshToken;
+        tokenExpiresAt = Date.now() + (refreshed.expiresIn || 3600) * 1000 - 60000;
+        syncData = await api.sync(accessToken);
+      } else {
+        throw err;
+      }
+    }
     const vault = await decryptSync(syncData, userKey);
     state.session = {
       userKey,

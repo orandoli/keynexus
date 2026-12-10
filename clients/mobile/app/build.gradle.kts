@@ -24,8 +24,8 @@ android {
         applicationId = "com.pwdsv.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 213
-        versionName = "2.2.0"
+        versionCode = 214
+        versionName = "2.2.1"
     }
 
     signingConfigs {

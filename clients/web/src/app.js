@@ -14,7 +14,7 @@ import { RealtimeHub } from "./lib/realtime.js";
 import { PRESET_PROVIDERS, parsePasswordFile, testProviderConnection, fetchProviderModels } from "./lib/importer/index.js";
 import { compareSemver, fetchReleaseCatalog, checkClientUpdate } from "./lib/updater.js";
 
-const WEB_APP_VERSION = "2.2.0";
+const WEB_APP_VERSION = "2.2.1";
 const PREFS_KEY = "pwdsv_web_prefs_v1";
 const SESSION_KEY = "keynexus_web_session_v1";
 const PROVIDERS_KEY = "pwdsv_web_ai_providers_v1";
@@ -1813,10 +1813,40 @@ async function runImport(fileObj) {
   }
 }
 
+/** 大图自动缩放到 <=1600px 的 JPEG（0.9 质量），节省 AI 上传流量；非图片原样透传 */
+async function downscaleImageIfNeeded(file) {
+  if (!file.type || !file.type.startsWith("image/")) {
+    return { name: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+  }
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxDim = Math.max(bitmap.width, bitmap.height);
+    if (maxDim <= 1600) {
+      bitmap.close?.();
+      return { name: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+    }
+    const scale = 1600 / maxDim;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    const blob = await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.9));
+    if (!blob) return { name: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+    return {
+      name: (file.name || "image").replace(/\.[^.]*$/, "") + ".jpg",
+      mimeType: "image/jpeg",
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+    };
+  } catch {
+    return { name: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+  }
+}
+
 $("imp-file-input").addEventListener("change", async (e) => {
   const f = e.target.files?.[0];
   e.target.value = "";
-  if (f) await runImport({ name: f.name, mimeType: f.type, bytes: new Uint8Array(await f.arrayBuffer()) });
+  if (f) await runImport(await downscaleImageIfNeeded(f));
 });
 $("btn-imp-parse-text").addEventListener("click", async () => {
   const txt = $("imp-raw-text").value.trim();
@@ -1828,8 +1858,26 @@ $("imp-dropzone").addEventListener("drop", async (e) => {
   e.preventDefault();
   $("imp-dropzone").classList.remove("dragover");
   const f = e.dataTransfer?.files?.[0];
-  if (f) await runImport({ name: f.name, mimeType: f.type, bytes: new Uint8Array(await f.arrayBuffer()) });
+  if (f) await runImport(await downscaleImageIfNeeded(f));
 });
+
+// 导入台可见时，Ctrl+V 直接识别剪贴板里的截图
+document.addEventListener("paste", async (e) => {
+  const pane = $("pane-importer");
+  if (!pane || pane.hidden) return;
+  const files = Array.from(e.clipboardData?.files || []);
+  const img = files.find((f) => (f.type || "").startsWith("image/"));
+  if (!img) return;
+  e.preventDefault();
+  await runImport(await downscaleImageIfNeeded(new File([img], img.name || "clipboard-image.png", { type: img.type })));
+});
+
+const IMP_SCOPE_OPTIONS = [
+  ["universal", "三端通用"],
+  ["web", "网页端"],
+  ["desktop", "电脑端"],
+  ["mobile", "手机端"],
+];
 
 function renderPreviewTable() {
   const tbody = $("imp-preview-tbody");
@@ -1837,13 +1885,38 @@ function renderPreviewTable() {
   $("imp-preview-wrap").hidden = !state.previewItems.length;
   for (const row of state.previewItems) {
     const tr = document.createElement("tr");
-    tr.innerHTML = `<td><input type="checkbox" ${row.selected !== false ? "checked" : ""}/></td><td></td><td></td><td></td><td></td><td></td><td>${row.duplicateAction === "update" ? "更新" : "新建"}</td>`;
-    tr.cells[1].textContent = row.name || "";
-    tr.cells[2].textContent = row.username || "";
-    tr.cells[3].textContent = row.password ? "••••••" : "";
-    tr.cells[4].textContent = (row.uris || []).map((u) => u.uri).join(", ");
-    tr.cells[5].textContent = SCOPE_LABELS[row.pwdsvScope || "universal"] || "三端通用";
-    tr.querySelector("input").addEventListener("change", (ev) => { row.selected = ev.target.checked; });
+    tr.innerHTML = `<td><input type="checkbox" ${row.selected !== false ? "checked" : ""}/></td><td></td><td></td><td></td><td></td><td></td><td></td>`;
+    const mkInput = (cell, value, onInput) => {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.value = value;
+      input.addEventListener("input", () => onInput(input.value));
+      cell.textContent = "";
+      cell.appendChild(input);
+      return input;
+    };
+    mkInput(tr.cells[1], row.name || "", (v) => { row.name = v; });
+    mkInput(tr.cells[2], row.username || "", (v) => { row.username = v; });
+    const pwdInput = mkInput(tr.cells[3], row.password || "", (v) => { row.password = v; });
+    pwdInput.type = "password";
+    // row.uris 是 string[]：展示用 ', ' 连接，编辑时拆回数组
+    mkInput(tr.cells[4], (row.uris || []).join(", "), (v) => {
+      row.uris = String(v).split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+    });
+    const scopeSel = document.createElement("select");
+    for (const [val, label] of IMP_SCOPE_OPTIONS) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      scopeSel.appendChild(opt);
+    }
+    scopeSel.value = row.pwdsvScope || "universal";
+    scopeSel.addEventListener("change", () => { row.pwdsvScope = scopeSel.value; });
+    tr.cells[5].textContent = "";
+    tr.cells[5].appendChild(scopeSel);
+    const statusText = row.duplicateAction === "update" ? "更新原密" : row.existingId ? "已存在" : "新建";
+    tr.cells[6].innerHTML = `<span class="badge">${statusText}</span>`;
+    tr.querySelector("input[type=checkbox]").addEventListener("change", (ev) => { row.selected = ev.target.checked; });
     tbody.appendChild(tr);
   }
 }
@@ -1861,19 +1934,46 @@ $("btn-imp-commit").addEventListener("click", async () => {
   const api = makeApiClient(state.session.serverUrl);
   const token = await ensureAccessToken();
   const toCreate = [];
+  let updatedCount = 0;
   for (const row of chosen) {
+    const existingItem = row.duplicateAction === "update" && row.existingId
+      ? state.items.find((it) => it.id === row.existingId)
+      : null;
+    if (existingItem) {
+      await api.updateCipher(
+        token,
+        existingItem.id,
+        await buildLoginCipherPayload(
+          {
+            name: row.name,
+            username: row.username,
+            password: row.password,
+            totp: row.totp || existingItem.totp || "",
+            uris: row.uris?.length ? row.uris : existingItem.uris,
+            notes: row.notes || existingItem.notes || "",
+            folderId: existingItem.folderId,
+            favorite: existingItem.favorite,
+            pwdsvScope: row.pwdsvScope || "universal",
+            pwdsvOriginDevice: "web-ai",
+          },
+          { userKey: state.session.userKey, userId: state.session.userId, keyId: state.session.keyId, existingItem },
+        ),
+      );
+      updatedCount++;
+      continue;
+    }
     toCreate.push(
       await buildLoginCipherPayload(
-        { name: row.name, username: row.username, password: row.password, uris: row.uris || [], notes: row.notes || "", pwdsvScope: row.pwdsvScope || "universal", pwdsvOriginDevice: "web-ai" },
+        { name: row.name, username: row.username, password: row.password, totp: row.totp || "", uris: row.uris || [], notes: row.notes || "", pwdsvScope: row.pwdsvScope || "universal", pwdsvOriginDevice: "web-ai" },
         { userKey: state.session.userKey, userId: state.session.userId, keyId: state.session.keyId },
       ),
     );
   }
-  await api.importCiphers(token, { ciphers: toCreate, folders: [], folderRelationships: [] });
+  if (toCreate.length) await api.importCiphers(token, { ciphers: toCreate, folders: [], folderRelationships: [] });
   state.previewItems = [];
   $("imp-preview-wrap").hidden = true;
   await syncVault(true);
-  showToast(`已成功导入 ${toCreate.length} 条密码`);
+  showToast(`已成功导入 ${toCreate.length} 条密码${updatedCount ? `，更新 ${updatedCount} 条` : ""}`);
 });
 
 function createDraftFromProvider(p) {

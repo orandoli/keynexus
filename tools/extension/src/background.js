@@ -296,6 +296,11 @@ async function ensureToken(session) {
     session.refreshToken = t.refreshToken;
     session.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
     await writeSession(session);
+    // 令牌轮换后立刻把新令牌写回持久会话，避免 SW 被回收后旧 refreshToken 失效
+    const persisted = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
+    if (persisted[PERSISTENT_SESSION_KEY]) {
+      await chrome.storage.local.set({ [PERSISTENT_SESSION_KEY]: session });
+    }
     await refreshRealtimeConnection(session);
     return session.accessToken;
   } catch (err) {
@@ -875,7 +880,7 @@ const handlers = {
     const serverUrl = normalizeServerUrl(msg?.serverUrl || settings.serverUrl || "");
     const customManifestUrl =
       msg?.customManifestUrl !== undefined ? msg.customManifestUrl : settings.updateManifestUrl || "";
-    const currentVersion = chrome.runtime.getManifest?.().version || "2.2.0";
+    const currentVersion = chrome.runtime.getManifest?.().version || "2.2.1";
     return checkClientUpdate({
       platform: "extension",
       currentVersion,
