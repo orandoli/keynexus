@@ -71,9 +71,9 @@ class PwdsvAutofillService : AutofillService() {
         for (entry in matches) {
             val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
                 val label = if (entry.username.isNotBlank()) {
-                    "🔑 ${entry.name} (${entry.username})"
+                    "${entry.name} (${entry.username})"
                 } else {
-                    "🔑 ${entry.name}"
+                    entry.name
                 }
                 setTextViewText(android.R.id.text1, label)
             }

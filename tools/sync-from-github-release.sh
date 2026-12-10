@@ -137,6 +137,7 @@ PY
 
 if command -v curl >/dev/null 2>&1; then
   echo "--- 本地 HTTPS 端口自检 ---"
-  curl -skI --resolve 152.32.234.200:8443:127.0.0.1 https://152.32.234.200:8443/ | head -n 3 || true
-  curl -skI --resolve 152.32.234.200:8443:127.0.0.1 https://152.32.234.200:8443/client-releases/latest.json | head -n 3 || true
+  verify_url="${VERIFY_URL:-https://127.0.0.1:8443}"
+  curl -skI "${verify_url%/}/" | head -n 3 || true
+  curl -skI "${verify_url%/}/client-releases/latest.json" | head -n 3 || true
 fi

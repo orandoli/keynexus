@@ -65,6 +65,10 @@
             <input id="auth-insecure-tls" type="checkbox" />
             <span>信任局域网 / Tailscale 自签 HTTPS 证书</span>
           </label>
+          <label class="check-row">
+            <input id="auth-keep-signed-in" type="checkbox" checked />
+            <span>保持本机登录（下次打开免输主密码）</span>
+          </label>
 
           <div id="auth-2fa-box" class="twofactor-box" hidden>
             <div class="grid-two">
@@ -957,6 +961,10 @@
           <label class="check-row">
             <input id="st-watch-enabled" type="checkbox" />
             <span>开启桌面应用启动监听与右上角无焦点密码提示卡（仅匹配「电脑端」与「三端通用」记录）</span>
+          </label>
+          <label class="check-row">
+            <input id="st-keep-signed-in" type="checkbox" checked />
+            <span>保持本机登录（下次打开免输主密码）</span>
           </label>
 
           <div class="grid-two" style="margin-top: 12px">

@@ -29,6 +29,9 @@ web-vault
 
 # 本地非项目文件与 Agent 上下文
 AGENTS.md
-dsh-rheostat/
-dsh-rheostat.zip
-dsh-liang-skin-install/
+dsh-*
+apk_*.py
+apk-analysis/
+__pycache__/
+tools/bookshelf/
+Chrome 密码.csv

@@ -43,6 +43,24 @@ function secureGet(key) {
   if (native) return native.loadSecureItem(key);
   return localStorage.getItem("pwdsv_mob_sec_" + key);
 }
+function secureRemove(key) {
+  if (native) native.saveSecureItem(key, "");
+  else localStorage.removeItem("pwdsv_mob_sec_" + key);
+}
+
+function getSecurityPrefs() {
+  try {
+    const raw = JSON.parse(secureGet("security_prefs_v1") || "{}");
+    return { keepSignedIn: raw.keepSignedIn !== false, lockMinutes: Number(raw.lockMinutes || 0) };
+  } catch {
+    return { keepSignedIn: true, lockMinutes: 0 };
+  }
+}
+function saveSecurityPrefs(patch) {
+  const next = { ...getSecurityPrefs(), ...patch };
+  secureSet("security_prefs_v1", JSON.stringify(next));
+  return next;
+}
 
 function makeMobileFetch(insecureTls = false) {
   if (!native) return (...args) => fetch(...args);
@@ -329,7 +347,25 @@ async function ensureToken() {
   s.accessToken = t.accessToken;
   s.refreshToken = t.refreshToken;
   s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+  saveAutoSession();
   return s.accessToken;
+}
+
+function saveAutoSession() {
+  const s = state.session;
+  if (!s || getSecurityPrefs().keepSignedIn === false) return;
+  secureSet("auto_session_v1", JSON.stringify({
+    serverUrl: s.serverUrl,
+    email: s.email,
+    userId: s.userId || "",
+    keyId: s.keyId || null,
+    userKeyB64: s.userKey.toB64(),
+    accessToken: s.accessToken || "",
+    refreshToken: s.refreshToken || "",
+    tokenExpiresAt: s.tokenExpiresAt || 0,
+    insecureTls: Boolean(s.insecureTls),
+    savedAt: Date.now(),
+  }));
 }
 
 function syncAutofillMemory() {
@@ -387,6 +423,7 @@ function showAuthView(preferQuick = true) {
   $("m-server").value = lastMeta.serverUrl || "";
   $("m-email").value = lastMeta.email || "";
   $("m-insecure").checked = Boolean(lastMeta.insecureTls);
+  $("m-keep-signed-in").checked = getSecurityPrefs().keepSignedIn;
 
   const useQuick = preferQuick && Boolean(quick);
   $("m-quick-form").hidden = !useQuick;
@@ -421,6 +458,7 @@ async function restoreFromQuickRecord(quick) {
   state.items = vault.items;
   state.folders = vault.folders;
   saveQuickUnlockRecord(quick.pin, state.session);
+  saveAutoSession();
   await enterMobileApp();
 }
 
@@ -473,6 +511,9 @@ $("m-master-form").addEventListener("submit", async (e) => {
     const password = $("m-password").value;
     const insecureTls = $("m-insecure").checked;
     const setupPin = $("m-setup-pin").value.trim();
+    const keepSignedIn = $("m-keep-signed-in").checked;
+    saveSecurityPrefs({ keepSignedIn });
+    secureSet("last_account", JSON.stringify({ serverUrl, email, insecureTls }));
 
     const api = makeApi(serverUrl, insecureTls);
     const kdf = await api.prelogin(email);
@@ -529,6 +570,8 @@ $("m-master-form").addEventListener("submit", async (e) => {
     if (setupPin.length >= 4) {
       saveQuickUnlockRecord(setupPin, state.session);
     }
+    if (keepSignedIn) saveAutoSession();
+    else secureRemove("auto_session_v1");
 
     $("m-password").value = "";
     $("m-setup-pin").value = "";
@@ -646,7 +689,72 @@ document.querySelectorAll(".m-tab").forEach((btn) => {
 });
 
 $("btn-m-sync").addEventListener("click", () => syncVault(false));
-$("btn-m-lock").addEventListener("click", () => lockVault());
+$("btn-m-lock").addEventListener("click", () => {
+  secureRemove("auto_session_v1");
+  lockVault();
+});
+$("m-keep-signed-in")?.addEventListener("change", () => saveSecurityPrefs({ keepSignedIn: $("m-keep-signed-in").checked }));
+$("m-settings-keep-signed-in")?.addEventListener("change", () => {
+  const keepSignedIn = $("m-settings-keep-signed-in").checked;
+  saveSecurityPrefs({ keepSignedIn });
+  if (keepSignedIn) saveAutoSession();
+  else secureRemove("auto_session_v1");
+});
+$("m-lock-minutes")?.addEventListener("change", () => {
+  saveSecurityPrefs({ lockMinutes: Math.max(0, Number($("m-lock-minutes").value || 0)) });
+});
+
+async function restoreAutoSessionOnLaunch() {
+  if (!getSecurityPrefs().keepSignedIn) {
+    showAuthView(true);
+    return;
+  }
+  let data;
+  try {
+    data = JSON.parse(secureGet("auto_session_v1") || "null");
+  } catch {
+    data = null;
+  }
+  if (!data?.refreshToken || !data?.userKeyB64) {
+    showAuthView(true);
+    return;
+  }
+  try {
+    const api = makeApi(data.serverUrl, data.insecureTls);
+    let accessToken = data.accessToken;
+    let refreshToken = data.refreshToken;
+    let tokenExpiresAt = Number(data.tokenExpiresAt || 0);
+    if (!accessToken || Date.now() >= tokenExpiresAt) {
+      const refreshed = await api.refresh(refreshToken);
+      accessToken = refreshed.accessToken;
+      refreshToken = refreshed.refreshToken;
+      tokenExpiresAt = Date.now() + (refreshed.expiresIn || 3600) * 1000 - 60000;
+    }
+    const userKey = SymmetricCryptoKey.fromB64(data.userKeyB64);
+    const syncData = await api.sync(accessToken);
+    const vault = await decryptSync(syncData, userKey);
+    state.session = {
+      userKey,
+      userId: syncData.profile?.id || data.userId || "",
+      keyId: syncData.userDecryption?.userKeyId || data.keyId || null,
+      email: data.email,
+      serverUrl: data.serverUrl,
+      insecureTls: Boolean(data.insecureTls),
+      accessToken,
+      refreshToken,
+      tokenExpiresAt,
+    };
+    state.items = vault.items;
+    state.folders = vault.folders;
+    saveAutoSession();
+    await enterMobileApp();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) secureRemove("auto_session_v1");
+    showAuthView(true);
+    toast("暂时离线，已保留本机自动登录凭据");
+  }
+}
+
 $("btn-m-empty-add")?.addEventListener("click", () => {
   prepareEditor(null);
   switchTab("edit");
@@ -1774,6 +1882,9 @@ function populateProviderSettingsUI() {
   if ($("m-theme")) {
     $("m-theme").value = state.theme;
   }
+  const securityPrefs = getSecurityPrefs();
+  if ($("m-settings-keep-signed-in")) $("m-settings-keep-signed-in").checked = securityPrefs.keepSignedIn;
+  if ($("m-lock-minutes")) $("m-lock-minutes").value = String(securityPrefs.lockMinutes);
   if (state.pendingUpdate?.hasUpdate) {
     if ($("mu-info")) {
       $("mu-info").hidden = false;

@@ -3,6 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val communityKeystore = rootProject.file("keystore/keynexus-release.jks")
+val configuredKeystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH")
+    .map { file(it) }
+    .orElse(communityKeystore)
+val configuredKeystore = configuredKeystorePath.get()
+val releaseStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD")
+    .orElse("keynexus-community")
+val releaseKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS")
+    .orElse("keynexus")
+val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD")
+    .orElse("keynexus-community")
+
 android {
     namespace = "com.pwdsv.mobile"
     compileSdk = 35
@@ -16,11 +28,25 @@ android {
         versionName = "2.2.0"
     }
 
+    signingConfigs {
+        if (configuredKeystore.isFile) {
+            create("communityRelease") {
+                storeFile = configuredKeystore
+                storePassword = releaseStorePassword.get()
+                keyAlias = releaseKeyAlias.get()
+                keyPassword = releaseKeyPassword.get()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // 默认使用 debug 签名以便直接安装自用；生产分发可在环境变量配置正式 keystore
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (configuredKeystore.isFile) {
+                signingConfigs.getByName("communityRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

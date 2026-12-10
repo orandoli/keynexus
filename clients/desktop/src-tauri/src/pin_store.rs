@@ -261,6 +261,50 @@ pub fn clear() -> Result<(), String> {
     Ok(())
 }
 
+fn auto_session_file_path() -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("PWDSV");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建本地配置目录失败: {e}"))?;
+    Ok(dir.join("auto_session_v1.bin"))
+}
+
+/// 保存免主密码会话。JSON 由前端生成，Windows 上使用 DPAPI 绑定当前用户。
+pub fn save_auto_session(session_json: &str) -> Result<(), String> {
+    serde_json::from_str::<serde_json::Value>(session_json)
+        .map_err(|_| "自动登录会话不是有效 JSON".to_owned())?;
+    let encrypted = dpapi_protect(session_json.as_bytes())?;
+    let path = auto_session_file_path()?;
+    fs::write(path, B64.encode(encrypted)).map_err(|e| format!("保存本机自动登录会话失败: {e}"))
+}
+
+pub fn load_auto_session() -> Result<Option<String>, String> {
+    let path = auto_session_file_path()?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let encoded = fs::read_to_string(path).map_err(|e| format!("读取本机自动登录会话失败: {e}"))?;
+    let encrypted = B64.decode(encoded.trim()).map_err(|_| "自动登录会话密文损坏".to_owned())?;
+    let plain = dpapi_unprotect(&encrypted)?;
+    let json = String::from_utf8(plain).map_err(|_| "自动登录会话编码错误".to_owned())?;
+    serde_json::from_str::<serde_json::Value>(&json).map_err(|_| "自动登录会话内容损坏".to_owned())?;
+    Ok(Some(json))
+}
+
+pub fn clear_auto_session() -> Result<(), String> {
+    let path = auto_session_file_path()?;
+    if path.exists() {
+        fs::remove_file(path).map_err(|e| format!("清除本机自动登录会话失败: {e}"))?;
+    }
+    Ok(())
+}
+
+pub fn has_auto_session() -> bool {
+    auto_session_file_path().map(|p| p.is_file()).unwrap_or(false)
+}
+
 fn ai_providers_file_path() -> Result<PathBuf, String> {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)

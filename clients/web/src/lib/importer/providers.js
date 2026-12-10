@@ -264,9 +264,12 @@ export async function callAiProvider(provider, input, opts = {}) {
         ]
       : promptText;
 
+    const isReasoningModel = /\b(?:o1|o3|o4|deepseek-reasoner|qwq|r1)\b/i.test(model);
+    headers.Accept = headers.Accept || "text/event-stream, application/json";
     bodyObj = {
       model,
-      temperature: 0.1,
+      stream: true,
+      ...(isReasoningModel ? {} : { temperature: 0.1 }),
       messages: [
         { role: "system", content: sys },
         { role: "user", content: userContent },

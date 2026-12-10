@@ -38,7 +38,8 @@ async fn http_request(req: HttpProxyRequest) -> Result<HttpProxyResponse, String
     let has_ua = req.headers.keys().any(|k| k.eq_ignore_ascii_case("user-agent"));
     let mut client_builder = reqwest::Client::builder()
         .danger_accept_invalid_certs(req.insecure_tls)
-        .timeout(Duration::from_secs(20));
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120));
     if !has_ua {
         client_builder = client_builder.user_agent("KeyNexus/2.0");
     }
@@ -82,6 +83,26 @@ fn unlock_pin_vault(pin: String) -> Result<String, String> {
 #[tauri::command]
 fn clear_pin_vault() -> Result<(), String> {
     pin_store::clear()
+}
+
+#[tauri::command]
+fn save_auto_session(session_json: String) -> Result<(), String> {
+    pin_store::save_auto_session(&session_json)
+}
+
+#[tauri::command]
+fn load_auto_session() -> Result<Option<String>, String> {
+    pin_store::load_auto_session()
+}
+
+#[tauri::command]
+fn clear_auto_session() -> Result<(), String> {
+    pin_store::clear_auto_session()
+}
+
+#[tauri::command]
+fn has_auto_session() -> bool {
+    pin_store::has_auto_session()
 }
 
 #[tauri::command]
@@ -343,6 +364,10 @@ pub fn run() {
             save_pin_vault,
             unlock_pin_vault,
             clear_pin_vault,
+            save_auto_session,
+            load_auto_session,
+            clear_auto_session,
+            has_auto_session,
             save_ai_providers_config,
             load_ai_providers_config,
             update_watcher_state,

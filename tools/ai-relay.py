@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 import os
+import socket
 import ssl
 import urllib.error
 import urllib.parse
@@ -257,26 +258,24 @@ def make_relay_handler(config: RelayConfig) -> type[BaseHTTPRequestHandler]:
 
             req_timeout = min(config.timeout, 20.0) if method == "GET" else config.timeout
             has_self_rewrite = is_self_host and connect_url != parsed.geturl()
-            primary_timeout = min(req_timeout, 3.0) if has_self_rewrite else req_timeout
+
+            if has_self_rewrite:
+                # 快速 TCP 连通性探测（1.5s），避免向不可达的自托管地址发送请求；
+                # 一旦 TCP 连通，后续请求使用完整 req_timeout，绝不重复 POST。
+                probe_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                try:
+                    with socket.create_connection((config.host_gateway, probe_port), timeout=1.5):
+                        pass
+                except OSError:
+                    # 探测阶段仅建立了 TCP socket，未发送任何 HTTP 字节；
+                    # 回退为直连原始地址继续尝试，而不是直接返回 502。
+                    fallback_headers = {k: v for k, v in out_headers.items() if k.lower() != "host"}
+                    upstream_req = urllib.request.Request(
+                        parsed.geturl(), data=out_body, headers=fallback_headers, method=method
+                    )
 
             try:
-                try:
-                    resp_cm = opener.open(upstream_req, timeout=primary_timeout)
-                except urllib.error.HTTPError:
-                    raise
-                except (urllib.error.URLError, TimeoutError, OSError):
-                    if not has_self_rewrite:
-                        raise
-                    fallback_headers = {k: v for k, v in out_headers.items() if k.lower() != "host"}
-                    fallback_req = urllib.request.Request(
-                        parsed.geturl(),
-                        data=out_body,
-                        headers=fallback_headers,
-                        method=method,
-                    )
-                    resp_cm = opener.open(fallback_req, timeout=req_timeout)
-
-                with resp_cm as resp:
+                with opener.open(upstream_req, timeout=req_timeout) as resp:
                     resp_body = resp.read()
                     resp_ct = resp.headers.get("Content-Type") or "application/json; charset=utf-8"
                     self._send_bytes(resp.status, resp_ct, resp_body)

@@ -118,7 +118,14 @@ export async function parsePasswordFile(file, opts = {}) {
       { fetchImpl: opts.fetchImpl },
     );
     const parsedJson = extractJsonFromModelOutput(modelReply);
-    const arr = Array.isArray(parsedJson) ? parsedJson : parsedJson?.items || [];
+    const arr = Array.isArray(parsedJson)
+      ? parsedJson
+      : ["items", "credentials", "passwords", "records", "accounts", "data", "list"]
+          .map((k) => parsedJson?.[k])
+          .find(Array.isArray)
+        || (parsedJson && typeof parsedJson === "object" && (parsedJson.name || parsedJson.username || parsedJson.password)
+          ? [parsedJson]
+          : []);
     mergedRaw.push(...arr);
   }
 

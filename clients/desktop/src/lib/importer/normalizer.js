@@ -75,21 +75,34 @@ export function extractJsonFromModelOutput(rawText) {
     } catch {
       const firstBrace = text.indexOf("{");
       const lastBrace = text.lastIndexOf("}");
-      if (firstBrace >= 0 && lastBrace > firstBrace) {
-        try {
-          return JSON.parse(text.slice(firstBrace, lastBrace + 1));
-        } catch {
-          /* 继续尝试数组 */
-        }
-      }
       const firstBracket = text.indexOf("[");
       const lastBracket = text.lastIndexOf("]");
-      if (firstBracket >= 0 && lastBracket > firstBracket) {
-        try {
-          return JSON.parse(text.slice(firstBracket, lastBracket + 1));
-        } catch {
-          /* 抛出下方统一错误 */
+      const tryObject = () => {
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+          try {
+            return JSON.parse(text.slice(firstBrace, lastBrace + 1));
+          } catch {
+            return undefined;
+          }
         }
+        return undefined;
+      };
+      const tryArray = () => {
+        if (firstBracket >= 0 && lastBracket > firstBracket) {
+          try {
+            return JSON.parse(text.slice(firstBracket, lastBracket + 1));
+          } catch {
+            return undefined;
+          }
+        }
+        return undefined;
+      };
+      // 若 '[' 出现在 '{' 之前，优先尝试数组提取，避免误取对象导致 0 条记录
+      const arrayFirst = firstBracket >= 0 && (firstBrace < 0 || firstBracket < firstBrace);
+      const attempts = arrayFirst ? [tryArray, tryObject] : [tryObject, tryArray];
+      for (const attempt of attempts) {
+        const result = attempt();
+        if (result !== undefined) return result;
       }
     }
   }
@@ -170,13 +183,13 @@ export function normalizeSingleRecord(raw, sourceLabel = "") {
  * 批量归一化并与当前密码库已有条目比对，标记「新建 create / 覆盖更新密码 update / 完全重复 skip」
  */
 export function normalizeAndCompareRecords(rawItems, existingVaultItems = [], sourceLabel = "") {
+  const ALT_ARRAY_KEYS = ["items", "credentials", "passwords", "records", "accounts", "data", "list"];
   const arr = Array.isArray(rawItems)
     ? rawItems
-    : Array.isArray(rawItems?.items)
-      ? rawItems.items
-      : Array.isArray(rawItems?.credentials)
-        ? rawItems.credentials
-        : [];
+    : ALT_ARRAY_KEYS.map((k) => rawItems?.[k]).find(Array.isArray)
+      || (rawItems && typeof rawItems === "object" && (rawItems.name || rawItems.title || rawItems.username || rawItems.password)
+        ? [rawItems]
+        : []);
 
   const results = [];
   for (const r of arr) {

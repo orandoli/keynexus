@@ -69,7 +69,8 @@ const DEFAULT_PREFS = {
   deviceId: "",
   insecureTls: false,
   watchEnabled: true,
-  lockMinutes: 30,
+  keepSignedIn: true,
+  lockMinutes: 0,
   clipboardClearSeconds: 30,
   updateManifestUrl: "",
   theme: "dark",
@@ -78,9 +79,12 @@ const DEFAULT_PREFS = {
 function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || "{}");
+    const hasKeepSignedIn = Object.prototype.hasOwnProperty.call(raw, "keepSignedIn");
     const prefs = {
       ...DEFAULT_PREFS,
       ...raw,
+      keepSignedIn: hasKeepSignedIn ? Boolean(raw.keepSignedIn) : true,
+      lockMinutes: !hasKeepSignedIn && (raw.lockMinutes === 30 || raw.lockMinutes == null) ? 0 : (raw.lockMinutes ?? 0),
       theme: VALID_THEMES.has(raw.theme) ? raw.theme : "dark",
     };
     if (!prefs.deviceId) {
@@ -367,12 +371,39 @@ async function ensureAccessToken() {
   if (!s) throw new Error("密码库已锁定");
   if (s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
   const api = makeApiClient(s.serverUrl, s.insecureTls);
-  const t = await api.refresh(s.refreshToken);
-  s.accessToken = t.accessToken;
-  s.refreshToken = t.refreshToken;
-  s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
-  realtimeHub.connect(s.serverUrl, s.accessToken);
-  return s.accessToken;
+  try {
+    const t = await api.refresh(s.refreshToken);
+    s.accessToken = t.accessToken;
+    s.refreshToken = t.refreshToken;
+    s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+    await persistAutoSession();
+    realtimeHub.connect(s.serverUrl, s.accessToken);
+    return s.accessToken;
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+      await invoke("clear_auto_session").catch(() => {});
+    }
+    throw err;
+  }
+}
+
+async function persistAutoSession() {
+  const s = state.session;
+  if (!s || state.prefs.keepSignedIn === false) return;
+  await invoke("save_auto_session", {
+    sessionJson: JSON.stringify({
+      serverUrl: s.serverUrl,
+      email: s.email,
+      userId: s.userId || "",
+      keyId: s.keyId || null,
+      userKeyB64: s.userKey.toB64(),
+      accessToken: s.accessToken || "",
+      refreshToken: s.refreshToken || "",
+      tokenExpiresAt: s.tokenExpiresAt || 0,
+      insecureTls: Boolean(s.insecureTls),
+      savedAt: Date.now(),
+    }),
+  }).catch(() => {});
 }
 
 function getTriggerRule(item) {
@@ -474,6 +505,8 @@ function showUnlockForms(preferPin = true) {
   $("auth-server").value = state.prefs.serverUrl || "";
   $("auth-email").value = state.prefs.email || "";
   $("auth-insecure-tls").checked = Boolean(state.prefs.insecureTls);
+  $("auth-keep-signed-in").checked = state.prefs.keepSignedIn !== false;
+  if ($("st-keep-signed-in")) $("st-keep-signed-in").checked = state.prefs.keepSignedIn !== false;
 
   const usePin = preferPin && state.hasPinConfigured;
   $("pin-unlock-form").hidden = !usePin;
@@ -531,6 +564,9 @@ $("master-unlock-form").addEventListener("submit", async (e) => {
     const password = $("auth-password").value;
     const insecureTls = $("auth-insecure-tls").checked;
     const setupPin = $("auth-setup-pin").value.trim();
+    const keepSignedIn = $("auth-keep-signed-in").checked;
+    // 在任何网络请求前保存，登录失败后重开也不会退回默认回环地址。
+    savePrefs({ serverUrl, email, insecureTls, keepSignedIn });
     const api = makeApiClient(serverUrl, insecureTls);
 
     const kdf = await api.prelogin(email);
@@ -586,7 +622,9 @@ $("master-unlock-form").addEventListener("submit", async (e) => {
     state.folders = vault.folders;
     state.domains = vault.domains;
 
-    savePrefs({ serverUrl, email, insecureTls });
+    savePrefs({ serverUrl, email, insecureTls, keepSignedIn });
+    if (keepSignedIn) await persistAutoSession();
+    else await invoke("clear_auto_session").catch(() => {});
 
     if (setupPin) {
       if (setupPin.length < 4) throw new Error("快捷 PIN 至少需要 4 位");
@@ -703,6 +741,7 @@ async function enterWorkspace() {
 }
 
 async function lockVault(reason = "密码库已锁定") {
+  sessionStorage.setItem("pwdsv_desktop_explicit_lock", "1");
   stopTotpTimer();
   stopAuthPaneTimer();
   if (state.idleTimer) clearTimeout(state.idleTimer);
@@ -740,6 +779,73 @@ async function syncVault(silent = false) {
     if (!silent) showToast("同步失败：" + e.message);
   }
 }
+
+async function restoreAutoSessionOnStartup() {
+  await refreshPinStatus();
+  if (state.prefs.keepSignedIn === false || sessionStorage.getItem("pwdsv_desktop_explicit_lock")) {
+    showUnlockForms(true);
+    return;
+  }
+  try {
+    const raw = await invoke("load_auto_session");
+    if (!raw) {
+      showUnlockForms(true);
+      return;
+    }
+    const data = JSON.parse(raw);
+    const api = makeApiClient(data.serverUrl, data.insecureTls);
+    let accessToken = data.accessToken;
+    let refreshToken = data.refreshToken;
+    let tokenExpiresAt = Number(data.tokenExpiresAt || 0);
+    if (!accessToken || Date.now() >= tokenExpiresAt) {
+      const refreshed = await api.refresh(refreshToken);
+      accessToken = refreshed.accessToken;
+      refreshToken = refreshed.refreshToken;
+      tokenExpiresAt = Date.now() + (refreshed.expiresIn || 3600) * 1000 - 60000;
+    }
+    const userKey = SymmetricCryptoKey.fromB64(data.userKeyB64);
+    const syncData = await api.sync(accessToken);
+    const vault = await decryptSync(syncData, userKey);
+    state.session = {
+      userKey,
+      userId: syncData.profile?.id || data.userId || "",
+      keyId: syncData.userDecryption?.userKeyId || data.keyId || null,
+      email: data.email,
+      serverUrl: data.serverUrl,
+      insecureTls: Boolean(data.insecureTls),
+      accessToken,
+      refreshToken,
+      tokenExpiresAt,
+    };
+    state.items = vault.items;
+    state.folders = vault.folders;
+    state.domains = vault.domains;
+    savePrefs({ serverUrl: data.serverUrl, email: data.email, insecureTls: Boolean(data.insecureTls) });
+    await persistAutoSession();
+    await enterWorkspace();
+  } catch (err) {
+    // 网络中断、服务未启动等临时错误绝不能销毁本机会话。
+    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+      await invoke("clear_auto_session").catch(() => {});
+    }
+    showUnlockForms(true);
+    showToast(state.hasPinConfigured ? "自动连接暂不可用，请使用 PIN 或稍后重试" : "离线状态已保留本机登录，请联网后重新打开");
+  }
+}
+
+$("st-keep-signed-in")?.addEventListener("change", async () => {
+  const keepSignedIn = $("st-keep-signed-in").checked;
+  savePrefs({ keepSignedIn });
+  if ($("auth-keep-signed-in")) $("auth-keep-signed-in").checked = keepSignedIn;
+  if (keepSignedIn) await persistAutoSession();
+  else await invoke("clear_auto_session").catch(() => {});
+});
+$("auth-keep-signed-in")?.addEventListener("change", () => {
+  savePrefs({ keepSignedIn: $("auth-keep-signed-in").checked });
+});
+$("btn-st-save")?.addEventListener("click", () => {
+  if ($("st-keep-signed-in")) savePrefs({ keepSignedIn: $("st-keep-signed-in").checked });
+});
 
 /* ---------------------------------------------------------- 四态列表与筛选 */
 

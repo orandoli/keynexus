@@ -73,6 +73,10 @@
             <input id="m-insecure" type="checkbox" />
             <span>信任局域网 / Tailscale 自签 HTTPS 证书</span>
           </label>
+          <label class="m-check">
+            <input id="m-keep-signed-in" type="checkbox" checked />
+            <span>保持本机登录（下次打开自动解锁）</span>
+          </label>
 
           <div id="m-2fa-box" class="m-subcard" hidden>
             <label class="m-field">
@@ -682,6 +686,18 @@
             </h3>
             <p class="m-muted" style="margin: 0 0 10px">开启后，打开手机 App 或浏览器登录框时会自动弹出「KeyNexus」候选条，登录新账号也能自动捕获保存。</p>
             <button type="button" class="m-btn primary" id="btn-m-autofill-sys">前往系统设置启用 KeyNexus 自动填充</button>
+          </div>
+
+          <div class="m-card" style="margin-bottom: 12px">
+            <h3 class="m-head-lbl" style="margin: 0 0 6px; font-size: 15px">本机安全</h3>
+            <label class="m-check">
+              <input id="m-settings-keep-signed-in" type="checkbox" checked />
+              <span>保持本机登录（下次打开自动解锁）</span>
+            </label>
+            <label class="m-field" style="margin-bottom: 0">
+              <span>空闲自动锁定时间（分钟，0 = 不自动锁）</span>
+              <input id="m-lock-minutes" type="number" min="0" max="1440" value="0" />
+            </label>
           </div>
 
           <div class="m-card" style="margin-bottom: 12px">
