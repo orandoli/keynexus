@@ -5,7 +5,7 @@
  */
 
 import { PwdsvApi, ApiError, parseTwoFactorProviders, normalizeServerUrl } from "./lib/api.js";
-import { deriveMasterKey, hashMasterPassword, makeRegisterPayload, SymmetricCryptoKey } from "./lib/crypto.js";
+import { deriveMasterKey, hashMasterPassword, makeRegisterPayload, SymmetricCryptoKey, encryptText, decryptText } from "./lib/crypto.js";
 import { unlockUserKey, decryptSync, buildLoginCipherPayload } from "./lib/vault.js";
 import { generateTotp, parseTotp } from "./lib/totp.js";
 import { resolveItemScope, SCOPE_LABELS } from "./lib/matcher.js";
@@ -17,8 +17,10 @@ import { compareSemver, fetchReleaseCatalog, checkClientUpdate } from "./lib/upd
 const WEB_APP_VERSION = "2.2.1";
 const PREFS_KEY = "pwdsv_web_prefs_v1";
 const SESSION_KEY = "keynexus_web_session_v1";
+const VAULT_CACHE_KEY = "keynexus_web_vault_cache_v1";
 const PROVIDERS_KEY = "pwdsv_web_ai_providers_v1";
 let lastPersistTouchAt = 0;
+let webRefreshPromise = null;
 
 const VALID_THEMES = new Set(["system", "dark", "light"]);
 const systemDarkMq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
@@ -61,7 +63,7 @@ function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || "{}");
     const hasKeepSignedIn = Object.prototype.hasOwnProperty.call(raw, "keepSignedIn");
-    const migratedLock = !hasKeepSignedIn && (raw.lockMinutes === 30 || raw.lockMinutes == null) ? 0 : (raw.lockMinutes ?? 0);
+    const migratedLock = !hasKeepSignedIn && (raw.lockMinutes === 30 || raw.lockMinutes === 15 || raw.lockMinutes == null) ? 0 : (raw.lockMinutes ?? 0);
     const prefs = {
       serverUrl: raw.serverUrl || window.location.origin,
       email: raw.email || "",
@@ -115,9 +117,43 @@ function persistWebSession(session) {
   }
 }
 
+async function persistWebVaultCache(session) {
+  if (!session?.userKey) return;
+  const items = Array.isArray(session.items) ? session.items : state.items;
+  const folders = Array.isArray(session.folders) ? session.folders : state.folders;
+  const domains = Array.isArray(session.domains) ? session.domains : state.domains;
+  if (!Array.isArray(items)) return;
+  try {
+    const payload = await encryptText(session.userKey, JSON.stringify({ items, folders, domains }));
+    localStorage.setItem(VAULT_CACHE_KEY, JSON.stringify({
+      userKeyB64: session.userKey.toB64(),
+      payload,
+      cachedAt: Date.now(),
+    }));
+  } catch {
+    // Ignore storage quota or encryption failures.
+  }
+}
+
+async function loadWebVaultCache(userKey) {
+  if (!userKey) return false;
+  try {
+    const saved = JSON.parse(localStorage.getItem(VAULT_CACHE_KEY) || "null");
+    if (!saved?.payload || saved.userKeyB64 !== userKey.toB64()) return false;
+    const vault = JSON.parse(await decryptText(userKey, saved.payload));
+    state.items = Array.isArray(vault.items) ? vault.items : [];
+    state.folders = Array.isArray(vault.folders) ? vault.folders : [];
+    state.domains = Array.isArray(vault.domains) ? vault.domains : [];
+    return state.items.length > 0 || state.folders.length > 0 || state.domains.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function clearPersistedWebSession() {
   try {
     localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(VAULT_CACHE_KEY);
   } catch {
     // Ignore storage cleanup failures.
   }
@@ -380,24 +416,58 @@ function makeApiClient(serverUrl) {
   });
 }
 
-async function ensureAccessToken() {
+async function ensureAccessToken({ force = false } = {}) {
   const s = state.session;
   if (!s) throw new Error("密码库已锁定");
-  if (s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
-  const api = makeApiClient(s.serverUrl);
-  try {
-    const t = await api.refresh(s.refreshToken);
-    s.accessToken = t.accessToken;
-    s.refreshToken = t.refreshToken;
-    s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
-    persistWebSession(s);
-    return s.accessToken;
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
-      lockVault("登录状态已过期，请重新登录");
-    }
-    throw err;
-  }
+  if (!force && s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
+  if (webRefreshPromise) return webRefreshPromise;
+
+  const refresh = async () => {
+    const run = async () => {
+      const session = state.session;
+      if (!session) throw new Error("密码库已锁定");
+      try {
+        const latest = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+        if (latest?.accessToken && latest.accessToken !== session.accessToken &&
+            Date.now() < (latest.tokenExpiresAt || 0)) {
+          session.accessToken = latest.accessToken;
+          session.refreshToken = latest.refreshToken || session.refreshToken;
+          session.tokenExpiresAt = latest.tokenExpiresAt || session.tokenExpiresAt;
+          state.session = session;
+          persistWebSession(session);
+          return session.accessToken;
+        }
+        if (!force && session.accessToken && Date.now() < (session.tokenExpiresAt || 0)) return session.accessToken;
+        const api = makeApiClient(session.serverUrl);
+        const t = await api.refresh(session.refreshToken);
+        session.accessToken = t.accessToken;
+        session.refreshToken = t.refreshToken;
+        session.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+        persistWebSession(session);
+        return session.accessToken;
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+          const latest = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+          if (latest?.accessToken && latest.accessToken !== session.accessToken) {
+            session.accessToken = latest.accessToken;
+            session.refreshToken = latest.refreshToken || session.refreshToken;
+            session.tokenExpiresAt = latest.tokenExpiresAt || session.tokenExpiresAt;
+            state.session = session;
+            persistWebSession(session);
+            return session.accessToken;
+          }
+          lockVault("登录状态已过期，请重新登录");
+        }
+        throw err;
+      }
+    };
+    return navigator.locks?.request ? navigator.locks.request("keynexus_web_token_refresh", run) : run();
+  };
+
+  webRefreshPromise = refresh().finally(() => {
+    webRefreshPromise = null;
+  });
+  return webRefreshPromise;
 }
 
 function makeWebAiFetch() {
@@ -842,6 +912,7 @@ $("unlock-form").addEventListener("submit", async (e) => {
     const keepSignedIn = $("auth-keep-signed-in") ? $("auth-keep-signed-in").checked : true;
     savePrefs({ serverUrl, email, keepSignedIn });
     persistWebSession(state.session);
+    persistWebVaultCache(state.session);
     lastPersistTouchAt = Date.now();
     $("auth-password").value = "";
     $("auth-2fa-code").value = "";
@@ -881,11 +952,19 @@ async function syncVault(silent = false) {
   try {
     const token = await ensureAccessToken();
     const api = makeApiClient(state.session.serverUrl);
-    const data = await api.sync(token);
+    let data;
+    try {
+      data = await api.sync(token);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 401) throw err;
+      const retryToken = await ensureAccessToken({ force: true });
+      data = await api.sync(retryToken);
+    }
     const vault = await decryptSync(data, state.session.userKey);
     state.items = vault.items;
     state.folders = vault.folders;
     state.domains = vault.domains;
+    persistWebVaultCache(state.session);
     renderSidebarAndList();
     if (state.selectedId && !$("pane-detail").hidden) {
       const still = state.items.find((i) => i.id === state.selectedId);
@@ -2875,7 +2954,10 @@ $("btn-st-save").addEventListener("click", () => {
   });
   applyTheme(theme);
   if (!keepSignedIn) clearPersistedWebSession();
-  else if (state.session) persistWebSession(state.session);
+  else if (state.session) {
+    persistWebSession(state.session);
+    persistWebVaultCache(state.session);
+  }
   touchActivity();
   showToast("偏好设置已保存");
 });
@@ -2929,6 +3011,9 @@ async function restoreWebSession() {
   showRightPane("welcome");
   showToast("正在恢复登录状态…");
 
+  const cachedVaultLoaded = await loadWebVaultCache(userKey);
+  if (cachedVaultLoaded) renderSidebarAndList();
+
   try {
     let token = await ensureAccessToken();
     const api = makeApiClient(state.session.serverUrl);
@@ -2962,6 +3047,8 @@ async function restoreWebSession() {
       state.session = null;
       showAuthView();
       showToast("登录状态已过期，请重新解锁");
+    } else if (cachedVaultLoaded) {
+      showToast("暂时无法连接服务器，已显示离线缓存");
     } else {
       state.session = null;
       showAuthView();

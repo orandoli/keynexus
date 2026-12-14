@@ -116,10 +116,10 @@ async function getDeviceId() {
 }
 
 async function readSession({ touch = true } = {}) {
+  const settings = await getSettings();
   const raw = await chrome.storage.session.get(SESSION_KEY);
   let session = raw[SESSION_KEY] || null;
   if (!session) {
-    const settings = await getSettings();
     if (settings.persistSession !== false) {
       const persisted = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
       if (persisted[PERSISTENT_SESSION_KEY]) {
@@ -129,6 +129,13 @@ async function readSession({ touch = true } = {}) {
     }
   }
   if (!session) return null;
+
+  if (Number(settings.lockMinutes ?? 0) === 0 && (session.lockAt || session.lockMinutes)) {
+    // 设置关闭自动锁定时，顺便清掉迁移来的旧锁定字段，避免之后被误锁定
+    session.lockAt = 0;
+    session.lockMinutes = 0;
+    await writeSession(session);
+  }
 
   if (session.lockAt && Date.now() > session.lockAt) {
     await clearSession();
@@ -286,43 +293,81 @@ async function sendEmailOtp({ email, password, serverUrl }) {
   return { ok: true };
 }
 
+let extRefreshPromise = null;
+
 /** 拿一个能用的 access token，过期就先刷新 */
-async function ensureToken(session) {
-  if (session.accessToken && Date.now() < (session.tokenExpiresAt || 0)) return session.accessToken;
-  const api = await makeApi(session);
+async function ensureToken(session, { force = false } = {}) {
+  if (!force && session.accessToken && Date.now() < (session.tokenExpiresAt || 0)) return session.accessToken;
+
+  if (!force) {
+    // 另一个标签页可能已经刷新过，先检查当前会话和持久会话。
+    const [sessionRaw, localRaw] = await Promise.all([
+      chrome.storage.session.get(SESSION_KEY),
+      chrome.storage.local.get(PERSISTENT_SESSION_KEY),
+    ]);
+    const current = sessionRaw[SESSION_KEY] || localRaw[PERSISTENT_SESSION_KEY];
+    if (current?.accessToken && Date.now() < (current.tokenExpiresAt || 0)) {
+      session.accessToken = current.accessToken;
+      session.refreshToken = current.refreshToken;
+      session.tokenExpiresAt = current.tokenExpiresAt;
+      return session.accessToken;
+    }
+  }
+
+  if (extRefreshPromise) return extRefreshPromise;
+
+  extRefreshPromise = (async () => {
+    const api = await makeApi(session);
+    try {
+      const t = await api.refresh(session.refreshToken);
+      session.accessToken = t.accessToken;
+      session.refreshToken = t.refreshToken;
+      session.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+      await writeSession(session);
+      // 令牌轮换后立刻把新令牌写回持久会话，避免 SW 被回收后旧 refreshToken 失效
+      const persisted = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
+      if (persisted[PERSISTENT_SESSION_KEY]) {
+        await chrome.storage.local.set({ [PERSISTENT_SESSION_KEY]: session });
+      }
+      await refreshRealtimeConnection(session);
+      return session.accessToken;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+        await clearSession();
+        throw new Error("登录状态过期了，请重新解锁");
+      }
+      throw new Error("暂时无法连接服务器刷新登录态，请稍后重试");
+    } finally {
+      extRefreshPromise = null;
+    }
+  })();
+
+  return extRefreshPromise;
+}
+
+async function withAuthRetry(session, fn) {
   try {
-    const t = await api.refresh(session.refreshToken);
-    session.accessToken = t.accessToken;
-    session.refreshToken = t.refreshToken;
-    session.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
-    await writeSession(session);
-    // 令牌轮换后立刻把新令牌写回持久会话，避免 SW 被回收后旧 refreshToken 失效
-    const persisted = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
-    if (persisted[PERSISTENT_SESSION_KEY]) {
-      await chrome.storage.local.set({ [PERSISTENT_SESSION_KEY]: session });
-    }
-    await refreshRealtimeConnection(session);
-    return session.accessToken;
+    return await fn();
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
-      await clearSession();
-      throw new Error("登录状态过期了，请重新解锁");
-    }
-    throw new Error("暂时无法连接服务器刷新登录态，请稍后重试");
+    if (!(err instanceof ApiError) || err.status !== 401) throw err;
+    await ensureToken(session, { force: true });
+    return await fn();
   }
 }
 
 async function syncNow(session) {
-  const api = await makeApi(session);
-  const token = await ensureToken(session);
-  const data = await api.sync(token);
-  const vault = await decryptSync(data, keyFromSession(session));
-  session.items = vault.items;
-  session.folders = vault.folders;
-  session.domains = vault.domains;
-  session.lastSync = Date.now();
-  await writeSession(session);
-  return vault.items.length;
+  return withAuthRetry(session, async () => {
+    const api = await makeApi(session);
+    const token = await ensureToken(session);
+    const data = await api.sync(token);
+    const vault = await decryptSync(data, keyFromSession(session));
+    session.items = vault.items;
+    session.folders = vault.folders;
+    session.domains = vault.domains;
+    session.lastSync = Date.now();
+    await writeSession(session);
+    return vault.items.length;
+  });
 }
 
 function keyFromSession(session) {
@@ -826,11 +871,14 @@ const handlers = {
     );
 
     let saved;
-    if (existingItem) {
-      saved = await api.updateCipher(token, existingItem.id, payload);
-    } else {
-      saved = await api.createCipher(token, payload);
-    }
+    await withAuthRetry(session, async () => {
+      const token = await ensureToken(session);
+      if (existingItem) {
+        saved = await api.updateCipher(token, existingItem.id, payload);
+      } else {
+        saved = await api.createCipher(token, payload);
+      }
+    });
 
     await writePendingEntry(tabSlotKey(sender, msg), null);
     await syncNow(session);
@@ -839,12 +887,14 @@ const handlers = {
 
   async deleteCipher(msg) {
     const session = await requireSession();
-    const api = await makeApi(session);
-    const token = await ensureToken(session);
-    if (!msg.id) throw new Error("缺少条目 ID");
-    await api.deleteCipher(token, msg.id);
-    await syncNow(session);
-    return { ok: true };
+    return withAuthRetry(session, async () => {
+      const api = await makeApi(session);
+      const token = await ensureToken(session);
+      if (!msg.id) throw new Error("缺少条目 ID");
+      await api.deleteCipher(token, msg.id);
+      await syncNow(session);
+      return { ok: true };
+    });
   },
 
   async settings(msg) {

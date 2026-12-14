@@ -366,25 +366,33 @@ function makeApiClient(serverUrl, insecureTls) {
   });
 }
 
-async function ensureAccessToken() {
+let desktopRefreshPromise = null;
+
+async function ensureAccessToken({ force = false } = {}) {
   const s = state.session;
   if (!s) throw new Error("密码库已锁定");
-  if (s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
-  const api = makeApiClient(s.serverUrl, s.insecureTls);
-  try {
-    const t = await api.refresh(s.refreshToken);
-    s.accessToken = t.accessToken;
-    s.refreshToken = t.refreshToken;
-    s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
-    await persistAutoSession();
-    realtimeHub.connect(s.serverUrl, s.accessToken);
-    return s.accessToken;
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
-      await invoke("clear_auto_session").catch(() => {});
+  if (!force && s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
+  if (desktopRefreshPromise && !force) return desktopRefreshPromise;
+  desktopRefreshPromise = (async () => {
+    const api = makeApiClient(s.serverUrl, s.insecureTls);
+    try {
+      const t = await api.refresh(s.refreshToken);
+      s.accessToken = t.accessToken;
+      s.refreshToken = t.refreshToken;
+      s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+      await persistAutoSession();
+      realtimeHub.connect(s.serverUrl, s.accessToken);
+      return s.accessToken;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+        await invoke("clear_auto_session").catch(() => {});
+      }
+      throw err;
+    } finally {
+      desktopRefreshPromise = null;
     }
-    throw err;
-  }
+  })();
+  return desktopRefreshPromise;
 }
 
 async function persistAutoSession() {
@@ -401,6 +409,10 @@ async function persistAutoSession() {
       refreshToken: s.refreshToken || "",
       tokenExpiresAt: s.tokenExpiresAt || 0,
       insecureTls: Boolean(s.insecureTls),
+      items: state.items || [],
+      folders: state.folders || [],
+      domains: state.domains || [],
+      lastSync: Date.now(),
       savedAt: Date.now(),
     }),
   }).catch(() => {});
@@ -623,6 +635,7 @@ $("master-unlock-form").addEventListener("submit", async (e) => {
     state.domains = vault.domains;
 
     savePrefs({ serverUrl, email, insecureTls, keepSignedIn });
+    sessionStorage.removeItem("pwdsv_desktop_explicit_lock");
     if (keepSignedIn) await persistAutoSession();
     else await invoke("clear_auto_session").catch(() => {});
 
@@ -703,6 +716,8 @@ $("pin-unlock-form").addEventListener("submit", async (e) => {
     state.folders = vault.folders;
     state.domains = vault.domains;
 
+    sessionStorage.removeItem("pwdsv_desktop_explicit_lock");
+    await persistAutoSession();
     await savePinBlob(pin);
     $("pin-input").value = "";
     showToast("PIN 快捷解锁成功");
@@ -741,7 +756,6 @@ async function enterWorkspace() {
 }
 
 async function lockVault(reason = "密码库已锁定") {
-  sessionStorage.setItem("pwdsv_desktop_explicit_lock", "1");
   stopTotpTimer();
   stopAuthPaneTimer();
   if (state.idleTimer) clearTimeout(state.idleTimer);
@@ -750,6 +764,7 @@ async function lockVault(reason = "密码库已锁定") {
   state.items = [];
   state.selectedId = null;
   state.previewItems = [];
+  await invoke("clear_auto_session").catch(() => {});
   await pushWatchStateToRust();
   await invoke("hide_hud_window").catch(() => {});
   await refreshPinStatus();
@@ -760,13 +775,30 @@ async function lockVault(reason = "密码库已锁定") {
 async function syncVault(silent = false) {
   if (!state.session) return;
   try {
-    const token = await ensureAccessToken();
+    let token;
+    try {
+      token = await ensureAccessToken();
+    } catch (e) {
+      token = await ensureAccessToken({ force: true });
+    }
     const api = makeApiClient(state.session.serverUrl, state.session.insecureTls);
-    const data = await api.sync(token);
+    let data;
+    try {
+      data = await api.sync(token);
+    } catch (err) {
+      // 令牌被服务端提前吊销：强制刷新一次再重试，不轻易丢掉本机会话
+      if (err instanceof ApiError && err.status === 401) {
+        token = await ensureAccessToken({ force: true });
+        data = await api.sync(token);
+      } else {
+        throw err;
+      }
+    }
     const vault = await decryptSync(data, state.session.userKey);
     state.items = vault.items;
     state.folders = vault.folders;
     state.domains = vault.domains;
+    await persistAutoSession();
     await pushWatchStateToRust();
     renderSidebarAndList();
     if (state.selectedId) {
@@ -780,9 +812,40 @@ async function syncVault(silent = false) {
   }
 }
 
+async function backgroundSyncAfterRestore() {
+  try {
+    let token = await ensureAccessToken();
+    const api = makeApiClient(state.session.serverUrl, state.session.insecureTls);
+    let data;
+    try {
+      data = await api.sync(token);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        token = await ensureAccessToken({ force: true });
+        data = await api.sync(token);
+      } else {
+        throw err;
+      }
+    }
+    const vault = await decryptSync(data, state.session.userKey);
+    state.items = vault.items;
+    state.folders = vault.folders;
+    state.domains = vault.domains;
+    await persistAutoSession();
+    await pushWatchStateToRust();
+    renderSidebarAndList();
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+      await lockVault("登录凭据已失效，请重新验证主密码");
+      return;
+    }
+    showToast("当前离线，已使用本机缓存解锁密码库");
+  }
+}
+
 async function restoreAutoSessionOnStartup() {
   await refreshPinStatus();
-  if (state.prefs.keepSignedIn === false || sessionStorage.getItem("pwdsv_desktop_explicit_lock")) {
+  if (state.prefs.keepSignedIn === false) {
     showUnlockForms(true);
     return;
   }
@@ -793,6 +856,32 @@ async function restoreAutoSessionOnStartup() {
       return;
     }
     const data = JSON.parse(raw);
+
+    // 离线优先：DPAPI 加密会话内已含完整密码库快照时，不等网络，立即解锁进入工作区
+    if (data.userKeyB64 && data.serverUrl && (data.refreshToken || data.accessToken) && Array.isArray(data.items)) {
+      const userKey = SymmetricCryptoKey.fromB64(data.userKeyB64);
+      state.session = {
+        userKey,
+        userId: data.userId || "",
+        keyId: data.keyId || null,
+        email: data.email,
+        serverUrl: data.serverUrl,
+        insecureTls: Boolean(data.insecureTls),
+        accessToken: data.accessToken || "",
+        refreshToken: data.refreshToken || "",
+        tokenExpiresAt: Number(data.tokenExpiresAt || 0),
+      };
+      state.items = data.items;
+      state.folders = data.folders || [];
+      state.domains = data.domains || [];
+      savePrefs({ serverUrl: data.serverUrl, email: data.email, insecureTls: Boolean(data.insecureTls) });
+      await enterWorkspace();
+      // 后台静默同步，绝不阻塞离线解锁
+      backgroundSyncAfterRestore().catch(() => {});
+      return;
+    }
+
+    // 旧版本地会话（无 items 快照）：回退到在线同步解锁
     const api = makeApiClient(data.serverUrl, data.insecureTls);
     let accessToken = data.accessToken;
     let refreshToken = data.refreshToken;
@@ -2459,7 +2548,7 @@ async function openSettings() {
   if ($("st-theme")) $("st-theme").value = state.prefs.theme || "dark";
   if ($("st-update-url")) $("st-update-url").value = state.prefs.updateManifestUrl || "";
   $("st-watch-enabled").checked = Boolean(state.prefs.watchEnabled);
-  $("st-lock-mins").value = state.prefs.lockMinutes ?? 30;
+  $("st-lock-mins").value = state.prefs.lockMinutes ?? 0;
   $("st-clip-sec").value = state.prefs.clipboardClearSeconds ?? 30;
   $("st-pin-status").textContent = state.hasPinConfigured
     ? "状态：已启用本地快捷 PIN（连续输错 5 次将自动销毁本地快捷凭据）"
@@ -2652,6 +2741,5 @@ listen("pwdsv://tray-command", async (event) => {
 
 (async function bootstrap() {
   await loadAiProvidersFromDisk();
-  await refreshPinStatus();
-  showUnlockForms(true);
+  await restoreAutoSessionOnStartup();
 })();

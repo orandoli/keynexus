@@ -44,7 +44,8 @@ function secureGet(key) {
   return localStorage.getItem("pwdsv_mob_sec_" + key);
 }
 function secureRemove(key) {
-  if (native) native.saveSecureItem(key, "");
+  if (native?.removeSecureItem) native.removeSecureItem(key);
+  else if (native) native.saveSecureItem(key, "");
   else localStorage.removeItem("pwdsv_mob_sec_" + key);
 }
 
@@ -338,17 +339,36 @@ function makeApi(serverUrl, insecureTls) {
   });
 }
 
-async function ensureToken() {
+let mobileRefreshPromise = null;
+
+async function ensureToken({ force = false } = {}) {
   const s = state.session;
   if (!s) throw new Error("未解锁");
-  if (s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
-  const api = makeApi(s.serverUrl, s.insecureTls);
-  const t = await api.refresh(s.refreshToken);
-  s.accessToken = t.accessToken;
-  s.refreshToken = t.refreshToken;
-  s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
-  saveAutoSession();
-  return s.accessToken;
+  if (!force && s.accessToken && Date.now() < (s.tokenExpiresAt || 0)) return s.accessToken;
+  if (mobileRefreshPromise) return mobileRefreshPromise;
+
+  mobileRefreshPromise = (async () => {
+    try {
+      const api = makeApi(s.serverUrl, s.insecureTls);
+      const t = await api.refresh(s.refreshToken);
+      s.accessToken = t.accessToken;
+      s.refreshToken = t.refreshToken;
+      s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+      saveAutoSession();
+      return s.accessToken;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+        secureRemove("auto_session_v1");
+      }
+      throw err;
+    }
+  })();
+
+  try {
+    return await mobileRefreshPromise;
+  } finally {
+    mobileRefreshPromise = null;
+  }
 }
 
 function saveAutoSession() {
@@ -364,6 +384,10 @@ function saveAutoSession() {
     refreshToken: s.refreshToken || "",
     tokenExpiresAt: s.tokenExpiresAt || 0,
     insecureTls: Boolean(s.insecureTls),
+    items: state.items,
+    folders: state.folders,
+    domains: state.domains || [],
+    lastSync: state.lastSync || Date.now(),
     savedAt: Date.now(),
   }));
 }
@@ -715,10 +739,63 @@ async function restoreAutoSessionOnLaunch() {
   } catch {
     data = null;
   }
-  if (!data?.refreshToken || !data?.userKeyB64) {
+  if (!data?.userKeyB64 || !data?.serverUrl || (!data?.refreshToken && !data?.accessToken)) {
     showAuthView(true);
     return;
   }
+
+  if (Array.isArray(data.items)) {
+    state.session = {
+      userKey: SymmetricCryptoKey.fromB64(data.userKeyB64),
+      userId: data.userId || "",
+      keyId: data.keyId || null,
+      email: data.email || "",
+      serverUrl: data.serverUrl,
+      insecureTls: Boolean(data.insecureTls),
+      accessToken: data.accessToken || "",
+      refreshToken: data.refreshToken || "",
+      tokenExpiresAt: Number(data.tokenExpiresAt || 0),
+    };
+    state.items = data.items;
+    state.folders = Array.isArray(data.folders) ? data.folders : [];
+    state.domains = Array.isArray(data.domains) ? data.domains : [];
+    state.lastSync = Number(data.lastSync || 0);
+    await enterMobileApp();
+
+    void (async () => {
+      try {
+        let token = await ensureToken();
+        const api = makeApi(state.session.serverUrl, state.session.insecureTls);
+        let syncData;
+        try {
+          syncData = await api.sync(token);
+        } catch (err) {
+          if (!(err instanceof ApiError) || err.status !== 401) throw err;
+          token = await ensureToken({ force: true });
+          syncData = await api.sync(token);
+        }
+        const vault = await decryptSync(syncData, state.session.userKey);
+        state.items = vault.items;
+        state.folders = vault.folders;
+        state.lastSync = Date.now();
+        saveAutoSession();
+        if ($("m-top-sub")) {
+          $("m-top-sub").textContent = `${state.session.email} · 共 ${state.items.length} 条`;
+        }
+        syncAutofillMemory();
+        renderVaultList();
+        if (!$("tab-auth").hidden) renderAuthList();
+      } catch (err) {
+        if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
+          lockVault("登录已失效，请重新登录");
+        } else {
+          toast("暂时离线，已保留本机解锁快照");
+        }
+      }
+    })();
+    return;
+  }
+
   try {
     const api = makeApi(data.serverUrl, data.insecureTls);
     let accessToken = data.accessToken;
@@ -2110,4 +2187,4 @@ $("m-theme")?.addEventListener("change", (e) => {
 });
 
 loadMobileProviders();
-showAuthView(true);
+restoreAutoSessionOnLaunch();
