@@ -12,7 +12,7 @@
   --line-strong: rgba(27, 94, 67, 0.24);
   --text: #1a211c;
   --text-secondary: #3f4a42;
-  --muted: #6b756c;
+  --muted: #545b52;
   --brand: #1b5e43;
   --brand-hover: #124630;
   --brand-soft: rgba(27, 94, 67, 0.1);
@@ -475,7 +475,7 @@ select {
 
 .m-top-sub {
   display: block;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -766,7 +766,7 @@ textarea:focus {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 .st-dot.uni { color: var(--scope-uni-fg); }
@@ -1185,7 +1185,7 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1359,7 +1359,7 @@ textarea:focus {
 }
 
 .m-tab span {
-  font-size: 10.5px;
+  font-size: 11.5px;
   white-space: nowrap;
 }
 
