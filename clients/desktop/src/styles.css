@@ -540,7 +540,7 @@ button.danger:hover:not(:disabled) {
 }
 
 .twofactor-box {
-  padding: 10px 12px 2px;
+  padding: 12px 14px;
   margin-bottom: 10px;
   border-radius: var(--radius-md);
   background: var(--brand-soft);
@@ -553,7 +553,7 @@ kbd {
   border-radius: 5px;
   padding: 1px 5px;
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--text-secondary);
 }
 
@@ -599,7 +599,7 @@ kbd {
 }
 
 .brand-txt span {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -610,7 +610,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--totp);
   background: var(--totp-soft);
@@ -1529,6 +1529,7 @@ kbd {
 .preview-table-scroll {
   max-height: 310px;
   overflow: auto;
+  padding: 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--input-bg);
