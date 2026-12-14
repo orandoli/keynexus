@@ -40,7 +40,7 @@
 
   --surface-subtle: rgba(26, 28, 25, 0.035);
   --surface-subtle-hover: rgba(26, 28, 25, 0.065);
-  --surface-glass: rgba(255, 255, 255, 0.94);
+  --surface-glass: #fcfbf7;
   --kbd-bg: rgba(26, 28, 25, 0.055);
   --ring-track: rgba(26, 28, 25, 0.1);
   --glow-a: rgba(27, 94, 67, 0.08);
@@ -114,7 +114,7 @@
 
   --surface-subtle: rgba(236, 238, 233, 0.03);
   --surface-subtle-hover: rgba(236, 238, 233, 0.07);
-  --surface-glass: rgba(20, 22, 28, 0.9);
+  --surface-glass: #1a211c;
   --kbd-bg: rgba(236, 238, 233, 0.06);
   --ring-track: rgba(236, 238, 233, 0.1);
   --glow-a: rgba(52, 179, 126, 0.14);
@@ -210,7 +210,6 @@ html, body {
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: var(--surface-glass);
-  backdrop-filter: blur(12px);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
@@ -232,7 +231,6 @@ html, body {
 }
 .auth-card, .auth-downloads-card {
   background: var(--surface-glass);
-  backdrop-filter: blur(16px);
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 24px 26px;
@@ -388,7 +386,7 @@ button.ghost {
 }
 button.ghost:hover:not(:disabled) { background: var(--panel-hover); border-color: var(--line-strong); }
 button.ghost:disabled { opacity: 0.55; cursor: wait; }
-button.ghost.small { padding: 4.5px 9.5px; font-size: 11.5px; border-radius: var(--radius-sm); white-space: nowrap; }
+button.ghost.small { padding: 4.5px 9.5px; font-size: 12px; border-radius: var(--radius-sm); white-space: nowrap; }
 button.danger { color: var(--err); border-color: var(--err-border); }
 button.danger:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
 .icon-btn {

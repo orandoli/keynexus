@@ -475,7 +475,7 @@ select {
 
 .m-top-sub {
   display: block;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -766,7 +766,7 @@ textarea:focus {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 .st-dot.uni { color: var(--scope-uni-fg); }
@@ -922,7 +922,7 @@ textarea:focus {
 }
 
 .m-tag {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   padding: 1.5px 7px;
   border-radius: 999px;
@@ -1053,7 +1053,7 @@ textarea:focus {
 .pwd-char-sym { color: var(--pwd-sym); font-weight: 600; }
 
 .m-strength-pill {
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 999px;
   font-weight: 600;
@@ -1359,7 +1359,7 @@ textarea:focus {
 }
 
 .m-tab span {
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: nowrap;
 }
 

@@ -895,11 +895,13 @@ async function generatePasswordInPopup() {
 /* ------------------------------------------------------------------ 入口 */
 
 async function init() {
-  applyTheme("dark");
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  state.currentTabId = tab?.id ?? null;
-  state.currentTabUrl = tab?.url || "";
-  state.currentTabTitle = tab?.title || "";
+  applyTheme("light");
+  if (globalThis.chrome?.tabs?.query) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    state.currentTabId = tab?.id ?? null;
+    state.currentTabUrl = tab?.url || "";
+    state.currentTabTitle = tab?.title || "";
+  }
 
   const host = safeHost(state.currentTabUrl);
   if (el.topDomainPill) {
@@ -908,7 +910,7 @@ async function init() {
 
   try {
     const st = await send({ type: "status" });
-    applyTheme(st.theme || "dark");
+    applyTheme(st.theme || "light");
     if (st.locked) {
       showView("locked");
       el.server.value = st.serverUrl || "";
@@ -922,7 +924,12 @@ async function init() {
     }
   } catch (e) {
     showView("locked");
-    showUnlockError("后台服务未响应：" + e.message);
+    status("未解锁");
+    if (!globalThis.chrome?.runtime) {
+      el.lockedHint.textContent = "当前不在浏览器扩展环境中运行，仅为界面预览。";
+    } else {
+      showUnlockError("后台服务未响应：" + e.message);
+    }
   }
 }
 
@@ -986,7 +993,7 @@ el.btnSync.addEventListener("click", async () => {
     status("同步失败：" + e.message);
   }
 });
-el.btnSettings.addEventListener("click", () => chrome.runtime.openOptionsPage());
-el.btnPopupUpdate?.addEventListener("click", () => chrome.runtime.openOptionsPage());
+el.btnSettings.addEventListener("click", () => globalThis.chrome?.runtime?.openOptionsPage?.());
+el.btnPopupUpdate?.addEventListener("click", () => globalThis.chrome?.runtime?.openOptionsPage?.());
 
 init();
