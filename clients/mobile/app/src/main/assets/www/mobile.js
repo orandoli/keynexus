@@ -386,7 +386,7 @@ function saveAutoSession() {
     insecureTls: Boolean(s.insecureTls),
     items: state.items,
     folders: state.folders,
-    domains: state.domains || [],
+    domains: state.domains ?? null,
     lastSync: state.lastSync || Date.now(),
     savedAt: Date.now(),
   }));
@@ -637,6 +637,7 @@ function lockVault(msg = "已锁定密码库") {
   realtimeHub.disconnect();
   state.session = null;
   state.items = [];
+  secureRemove("auto_session_v1");
   syncAutofillMemory();
   showAuthView(true);
   toast(msg);
@@ -645,12 +646,22 @@ function lockVault(msg = "已锁定密码库") {
 async function syncVault(silent = false) {
   if (!state.session) return;
   try {
-    const token = await ensureToken();
+    let token = await ensureToken();
     const api = makeApi(state.session.serverUrl, state.session.insecureTls);
-    const data = await api.sync(token);
+    let data;
+    try {
+      data = await api.sync(token);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 401) throw err;
+      token = await ensureToken({ force: true });
+      data = await api.sync(token);
+    }
     const vault = await decryptSync(data, state.session.userKey);
     state.items = vault.items;
     state.folders = vault.folders;
+    state.domains = vault.domains ?? null;
+    state.lastSync = Date.now();
+    saveAutoSession();
     if ($("m-top-sub")) {
       $("m-top-sub").textContent = `${state.session.email} · 共 ${state.items.length} 条`;
     }
@@ -758,7 +769,7 @@ async function restoreAutoSessionOnLaunch() {
     };
     state.items = data.items;
     state.folders = Array.isArray(data.folders) ? data.folders : [];
-    state.domains = Array.isArray(data.domains) ? data.domains : [];
+    state.domains = data.domains ?? null;
     state.lastSync = Number(data.lastSync || 0);
     await enterMobileApp();
 

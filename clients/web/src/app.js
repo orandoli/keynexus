@@ -119,12 +119,13 @@ function persistWebSession(session) {
 
 async function persistWebVaultCache(session) {
   if (!session?.userKey) return;
-  const items = Array.isArray(session.items) ? session.items : state.items;
-  const folders = Array.isArray(session.folders) ? session.folders : state.folders;
-  const domains = Array.isArray(session.domains) ? session.domains : state.domains;
-  if (!Array.isArray(items)) return;
+  if (!Array.isArray(state.items)) return;
   try {
-    const payload = await encryptText(session.userKey, JSON.stringify({ items, folders, domains }));
+    const payload = await encryptText(session.userKey, JSON.stringify({
+      items: state.items,
+      folders: state.folders || [],
+      domains: state.domains ?? null,
+    }));
     localStorage.setItem(VAULT_CACHE_KEY, JSON.stringify({
       userKeyB64: session.userKey.toB64(),
       payload,
@@ -141,10 +142,11 @@ async function loadWebVaultCache(userKey) {
     const saved = JSON.parse(localStorage.getItem(VAULT_CACHE_KEY) || "null");
     if (!saved?.payload || saved.userKeyB64 !== userKey.toB64()) return false;
     const vault = JSON.parse(await decryptText(userKey, saved.payload));
-    state.items = Array.isArray(vault.items) ? vault.items : [];
+    if (!Array.isArray(vault?.items)) return false;
+    state.items = vault.items;
     state.folders = Array.isArray(vault.folders) ? vault.folders : [];
-    state.domains = Array.isArray(vault.domains) ? vault.domains : [];
-    return state.items.length > 0 || state.folders.length > 0 || state.domains.length > 0;
+    state.domains = vault.domains ?? null;
+    return true;
   } catch {
     return false;
   }

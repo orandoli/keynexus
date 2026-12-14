@@ -411,7 +411,7 @@ async function persistAutoSession() {
       insecureTls: Boolean(s.insecureTls),
       items: state.items || [],
       folders: state.folders || [],
-      domains: state.domains || [],
+      domains: state.domains ?? null,
       lastSync: Date.now(),
       savedAt: Date.now(),
     }),
@@ -775,12 +775,7 @@ async function lockVault(reason = "密码库已锁定") {
 async function syncVault(silent = false) {
   if (!state.session) return;
   try {
-    let token;
-    try {
-      token = await ensureAccessToken();
-    } catch (e) {
-      token = await ensureAccessToken({ force: true });
-    }
+    let token = await ensureAccessToken();
     const api = makeApiClient(state.session.serverUrl, state.session.insecureTls);
     let data;
     try {
@@ -834,6 +829,11 @@ async function backgroundSyncAfterRestore() {
     await persistAutoSession();
     await pushWatchStateToRust();
     renderSidebarAndList();
+    if (state.selectedId) {
+      const still = state.items.find((i) => i.id === state.selectedId);
+      if (still && !$("pane-detail").hidden) openDetail(still.id);
+    }
+    if (!$("pane-authenticator").hidden) renderDesktopAuthCards();
   } catch (err) {
     if (err instanceof ApiError && (err.status === 400 || err.status === 401)) {
       await lockVault("登录凭据已失效，请重新验证主密码");
@@ -873,7 +873,7 @@ async function restoreAutoSessionOnStartup() {
       };
       state.items = data.items;
       state.folders = data.folders || [];
-      state.domains = data.domains || [];
+      state.domains = data.domains ?? null;
       savePrefs({ serverUrl: data.serverUrl, email: data.email, insecureTls: Boolean(data.insecureTls) });
       await enterWorkspace();
       // 后台静默同步，绝不阻塞离线解锁
