@@ -27,16 +27,16 @@ function makeDownloadSvg() {
 }
 
 const systemThemeMq = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
-let currentThemeMode = "dark";
+let currentThemeMode = "light";
 
 function resolveTheme(mode) {
   if (mode === "light") return "light";
-  if (mode === "system") return systemThemeMq?.matches === false ? "light" : "dark";
-  return "dark";
+  if (mode === "system") return systemThemeMq?.matches ? "dark" : "light";
+  return "light";
 }
 
 function applyTheme(mode) {
-  currentThemeMode = mode === "light" || mode === "system" ? mode : "dark";
+  currentThemeMode = mode === "light" || mode === "system" ? mode : "light";
   document.documentElement.dataset.theme = resolveTheme(currentThemeMode);
 }
 
@@ -82,7 +82,7 @@ function renderNeverSave(domains) {
 
 async function load() {
   const settings = await send({ type: "settings" });
-  const theme = settings.theme || "dark";
+  const theme = settings.theme || "light";
   if ($("theme")) $("theme").value = theme;
   applyTheme(theme);
   $("server").value = settings.serverUrl || "";
@@ -103,7 +103,7 @@ async function load() {
 }
 
 async function save() {
-  const theme = $("theme")?.value || "dark";
+  const theme = $("theme")?.value || "light";
   applyTheme(theme);
   const patch = {
     theme,

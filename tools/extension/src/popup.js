@@ -130,7 +130,7 @@ const el = {
 };
 
 const state = {
-  theme: "dark",
+  theme: "light",
   scope: "site",
   items: [],
   folders: [],
@@ -149,8 +149,8 @@ const systemThemeMq = window.matchMedia?.("(prefers-color-scheme: dark)") || nul
 
 function resolveTheme(mode) {
   if (mode === "light") return "light";
-  if (mode === "system") return systemThemeMq?.matches === false ? "light" : "dark";
-  return "dark";
+  if (mode === "system") return systemThemeMq?.matches ? "dark" : "light";
+  return "light";
 }
 
 function updateThemeButton(resolved) {
@@ -159,11 +159,11 @@ function updateThemeButton(resolved) {
   const moon = el.btnTheme.querySelector(".ic-moon");
   sun?.toggleAttribute("hidden", resolved === "light");
   moon?.toggleAttribute("hidden", resolved !== "light");
-  el.btnTheme.title = resolved === "dark" ? "切换到陶瓷浅色模式" : "切换到黑曜石深色模式";
+  el.btnTheme.title = resolved === "dark" ? "切换到草本浅色模式" : "切换到深苔深色模式";
 }
 
 function applyTheme(mode) {
-  state.theme = mode === "light" || mode === "system" ? mode : "dark";
+  state.theme = mode === "light" || mode === "system" ? mode : "light";
   const resolved = resolveTheme(state.theme);
   document.documentElement.dataset.theme = resolved;
   updateThemeButton(resolved);
@@ -176,14 +176,14 @@ systemThemeMq?.addEventListener?.("change", () => {
 /* ----------------------------------------------------- 视觉排版与密码语义工具 */
 
 const AVATAR_GRADIENTS = [
-  "linear-gradient(135deg, #2563eb, #1d4ed8)",
-  "linear-gradient(135deg, #0d9488, #0f766e)",
-  "linear-gradient(135deg, #7c3aed, #5b21b6)",
-  "linear-gradient(135deg, #ea580c, #c2410c)",
-  "linear-gradient(135deg, #0284c7, #0369a1)",
-  "linear-gradient(135deg, #db2777, #9d174d)",
-  "linear-gradient(135deg, #4f46e5, #3730a3)",
-  "linear-gradient(135deg, #059669, #047857)",
+  "#1b5e43",
+  "#0f766e",
+  "#334155",
+  "#8a5a18",
+  "#6b4f3a",
+  "#3f6212",
+  "#7f1d2d",
+  "#2c5282",
 ];
 
 function avatarGradientFor(seed) {

@@ -116,18 +116,26 @@ function svgIcon(name, className = "ic sm", { filled = false } = {}) {
   return svg;
 }
 
+const THEME_SCHEMA_KEY = "pwdsv_mobile_theme_schema_v1";
+const THEME_SCHEMA_VERSION = "specimen-v1";
+
 function loadMobileTheme() {
   try {
+    if (localStorage.getItem(THEME_SCHEMA_KEY) !== THEME_SCHEMA_VERSION) {
+      localStorage.setItem(THEME_SCHEMA_KEY, THEME_SCHEMA_VERSION);
+      localStorage.setItem(THEME_KEY, "light");
+      return "light";
+    }
     const raw = localStorage.getItem(THEME_KEY);
     if (VALID_THEMES.has(raw)) return raw;
   } catch {
     /* 忽略本地存储异常 */
   }
-  return "dark";
+  return "light";
 }
 
 function saveMobileTheme(themePref) {
-  const next = VALID_THEMES.has(themePref) ? themePref : "dark";
+  const next = VALID_THEMES.has(themePref) ? themePref : "light";
   try {
     localStorage.setItem(THEME_KEY, next);
   } catch {
@@ -144,8 +152,8 @@ function resolveMobileTheme(themePref = state.theme) {
 
 function updateMobileThemeButtons(resolved) {
   const nextIcon = resolved === "dark" ? "sun" : "moon";
-  const nextLabel = resolved === "dark" ? "浅色" : "深色";
-  const nextTitle = resolved === "dark" ? "切换到陶瓷浅色主题" : "切换到黑曜石深色主题";
+  const nextLabel = resolved === "dark" ? "草本浅色" : "深苔深色";
+  const nextTitle = resolved === "dark" ? "切换到草本浅色主题" : "切换到深苔深色主题";
 
   const authBtn = $("btn-m-auth-theme");
   if (authBtn) {
@@ -219,14 +227,14 @@ const realtimeHub = new RealtimeHub({
 /* ----------------------------------------------------- 视觉头像与密码语义工具 */
 
 const AVATAR_GRADIENTS = [
-  "linear-gradient(135deg, #2563eb, #1d4ed8)",
-  "linear-gradient(135deg, #0d9488, #0f766e)",
-  "linear-gradient(135deg, #7c3aed, #5b21b6)",
-  "linear-gradient(135deg, #ea580c, #c2410c)",
-  "linear-gradient(135deg, #0284c7, #0369a1)",
-  "linear-gradient(135deg, #db2777, #9d174d)",
-  "linear-gradient(135deg, #4f46e5, #3730a3)",
-  "linear-gradient(135deg, #059669, #047857)",
+  "#1b5e43",
+  "#0f766e",
+  "#334155",
+  "#8a5a18",
+  "#6b4f3a",
+  "#3f6212",
+  "#7f1d2d",
+  "#2c5282",
 ];
 
 function avatarGradientFor(seed) {

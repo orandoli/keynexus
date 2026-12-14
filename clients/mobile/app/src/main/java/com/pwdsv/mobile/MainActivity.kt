@@ -79,12 +79,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         @Suppress("DEPRECATION")
-        window.statusBarColor = Color.parseColor("#09090B")
+        window.statusBarColor = Color.parseColor("#F4F2EC")
         @Suppress("DEPRECATION")
-        window.navigationBarColor = Color.parseColor("#0C0D10")
+        window.navigationBarColor = Color.parseColor("#EAE6DC")
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
         }
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
             .build()
 
         webView = WebView(this).apply {
-            setBackgroundColor(Color.parseColor("#09090B"))
+            setBackgroundColor(Color.parseColor("#F4F2EC"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -149,7 +149,7 @@ class MainActivity : AppCompatActivity() {
 
         // 使用外层 FrameLayout 承载系统栏/挖孔屏/软键盘内边距（WebView 自身内部渲染层会忽略直接设在 WebView 上的 padding）
         rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#09090B"))
+            setBackgroundColor(Color.parseColor("#F4F2EC"))
             addView(webView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         setContentView(rootContainer)
@@ -186,8 +186,8 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setSystemTheme(theme: String) {
             val isLight = theme.equals("light", ignoreCase = true)
-            val statusColor = Color.parseColor(if (isLight) "#F5F6F8" else "#09090B")
-            val navColor = Color.parseColor(if (isLight) "#FFFFFF" else "#0C0D10")
+            val statusColor = Color.parseColor(if (isLight) "#F4F2EC" else "#111512")
+            val navColor = Color.parseColor(if (isLight) "#EAE6DC" else "#151A16")
             mainHandler.post {
                 @Suppress("DEPRECATION")
                 window.statusBarColor = statusColor
@@ -217,7 +217,7 @@ class MainActivity : AppCompatActivity() {
                     val conn = (targetUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = method
                         connectTimeout = 20_000
-                        readTimeout = 60_000
+                        readTimeout = 120_000
                         if (this is HttpsURLConnection && insecureTls) {
                             applySelfSignedTls(this)
                         }
@@ -369,11 +369,11 @@ class MainActivity : AppCompatActivity() {
                     pInfo.versionCode.toLong()
                 }
                 JSONObject()
-                    .put("versionName", pInfo.versionName ?: "2.2.0")
+                    .put("versionName", pInfo.versionName ?: "2.3.0")
                     .put("versionCode", code)
                     .toString()
             }.getOrElse {
-                """{"versionName":"2.2.0","versionCode":213}"""
+                """{"versionName":"2.3.0","versionCode":215}"""
             }
         }
 

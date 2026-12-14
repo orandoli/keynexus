@@ -73,19 +73,22 @@ const DEFAULT_PREFS = {
   lockMinutes: 0,
   clipboardClearSeconds: 30,
   updateManifestUrl: "",
-  theme: "dark",
+  theme: "light",
+  themeSchema: "specimen-v1",
 };
 
 function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || "{}");
     const hasKeepSignedIn = Object.prototype.hasOwnProperty.call(raw, "keepSignedIn");
+    const needsThemeMigration = raw.themeSchema !== "specimen-v1";
     const prefs = {
       ...DEFAULT_PREFS,
       ...raw,
       keepSignedIn: hasKeepSignedIn ? Boolean(raw.keepSignedIn) : true,
       lockMinutes: !hasKeepSignedIn && (raw.lockMinutes === 30 || raw.lockMinutes == null) ? 0 : (raw.lockMinutes ?? 0),
-      theme: VALID_THEMES.has(raw.theme) ? raw.theme : "dark",
+      theme: needsThemeMigration ? "light" : (VALID_THEMES.has(raw.theme) ? raw.theme : "light"),
+      themeSchema: "specimen-v1",
     };
     if (!prefs.deviceId) {
       prefs.deviceId = crypto.randomUUID();
@@ -163,7 +166,7 @@ function resolveTheme(themePref = state.prefs.theme) {
 function updateThemeSwitcherButtons(resolved) {
   const nextIcon = resolved === "dark" ? "sun" : "moon";
   const nextLabel = resolved === "dark" ? "浅色" : "深色";
-  const nextTitle = resolved === "dark" ? "切换到陶瓷浅色主题" : "切换到黑曜石深色主题";
+  const nextTitle = resolved === "dark" ? "切换到草本浅色主题" : "切换到深苔深色主题";
 
   const authBtn = $("btn-auth-theme");
   if (authBtn) {
@@ -255,14 +258,14 @@ function showRightPane(which) {
 /* ----------------------------------------------------- 视觉排版与密码语义着色 */
 
 const AVATAR_GRADIENTS = [
-  "linear-gradient(135deg, #2563eb, #1d4ed8)",
-  "linear-gradient(135deg, #0d9488, #0f766e)",
-  "linear-gradient(135deg, #7c3aed, #5b21b6)",
-  "linear-gradient(135deg, #ea580c, #c2410c)",
-  "linear-gradient(135deg, #0284c7, #0369a1)",
-  "linear-gradient(135deg, #db2777, #9d174d)",
-  "linear-gradient(135deg, #4f46e5, #3730a3)",
-  "linear-gradient(135deg, #059669, #047857)",
+  "#1b5e43",
+  "#0f766e",
+  "#334155",
+  "#8a5a18",
+  "#6b4f3a",
+  "#3f6212",
+  "#7f1d2d",
+  "#2c5282",
 ];
 
 function avatarGradientFor(seed) {
@@ -2545,7 +2548,7 @@ async function openSettings() {
   await refreshPinStatus();
   const curVer = await getDesktopAppVersion();
   if ($("st-cur-ver")) $("st-cur-ver").textContent = `v${curVer}`;
-  if ($("st-theme")) $("st-theme").value = state.prefs.theme || "dark";
+  if ($("st-theme")) $("st-theme").value = state.prefs.theme || "light";
   if ($("st-update-url")) $("st-update-url").value = state.prefs.updateManifestUrl || "";
   $("st-watch-enabled").checked = Boolean(state.prefs.watchEnabled);
   $("st-lock-mins").value = state.prefs.lockMinutes ?? 0;

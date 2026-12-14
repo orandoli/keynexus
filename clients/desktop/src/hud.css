@@ -1,80 +1,109 @@
 :root,
-[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #09090b;
-  --sidebar: #0c0d10;
-  --list-bg: #101115;
-  --panel: #14161c;
-  --panel-elevated: #191c24;
-  --panel-hover: #1d2029;
-  --input-bg: #0b0c10;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --text: #f4f4f6;
-  --text-secondary: #a1a7b3;
-  --muted: #717784;
-  --brand: #3b82f6;
-  --brand-hover: #2563eb;
-  --brand-soft: rgba(59, 130, 246, 0.14);
-  --brand-border: rgba(59, 130, 246, 0.36);
-  --ok: #10b981;
-  --ok-soft: rgba(16, 185, 129, 0.14);
-  --warn: #f59e0b;
-  --warn-soft: rgba(245, 158, 11, 0.16);
-  --err: #f43f5e;
-  --err-soft: rgba(244, 63, 94, 0.14);
-  --err-border: rgba(244, 63, 94, 0.36);
-  --totp: #2dd4bf;
-  --totp-soft: rgba(45, 212, 191, 0.14);
-  --totp-border: rgba(45, 212, 191, 0.36);
-  --pwd-num: #60a5fa;
-  --pwd-sym: #34d399;
-  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.32), var(--specular);
-  --surface-subtle: rgba(255, 255, 255, 0.03);
-  --surface-subtle-hover: rgba(255, 255, 255, 0.07);
-  --glow-a: rgba(59, 130, 246, 0.16);
-}
-
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #f5f6f8;
-  --sidebar: #eef0f4;
-  --list-bg: #f8f9fb;
-  --panel: #ffffff;
+  --bg: #f4f2ec;
+  --sidebar: #eae6dc;
+  --list-bg: #f0ede5;
+  --panel: #fcfbf7;
   --panel-elevated: #ffffff;
-  --panel-hover: #f1f3f7;
+  --panel-hover: #f5f2ea;
   --input-bg: #ffffff;
-  --line: rgba(15, 23, 42, 0.09);
-  --line-strong: rgba(15, 23, 42, 0.18);
-  --text: #0f172a;
-  --text-secondary: #475569;
-  --muted: #64748b;
-  --brand: #2563eb;
-  --brand-hover: #1d4ed8;
-  --brand-soft: rgba(37, 99, 235, 0.1);
-  --brand-border: rgba(37, 99, 235, 0.3);
-  --ok: #059669;
-  --ok-soft: rgba(5, 150, 105, 0.11);
-  --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.12);
-  --err: #e11d48;
-  --err-soft: rgba(225, 29, 72, 0.09);
-  --err-border: rgba(225, 29, 72, 0.28);
-  --totp: #0d9488;
-  --totp-soft: rgba(13, 148, 136, 0.1);
-  --totp-border: rgba(13, 148, 136, 0.28);
-  --pwd-num: #2563eb;
-  --pwd-sym: #059669;
-  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
-  --surface-subtle: rgba(15, 23, 42, 0.035);
-  --surface-subtle-hover: rgba(15, 23, 42, 0.065);
-  --glow-a: rgba(37, 99, 235, 0.08);
+  --line: rgba(26, 28, 25, 0.09);
+  --line-strong: rgba(26, 28, 25, 0.18);
+  --text: #1a1c19;
+  --text-secondary: #4a5048;
+  --muted: #6f756b;
+  --brand: #1b5e43;
+  --brand-hover: #144a34;
+  --brand-soft: rgba(27, 94, 67, 0.10);
+  --brand-border: rgba(27, 94, 67, 0.30);
+  --brand-fg: #fcfbf7;
+  --ok: #1b5e43;
+  --ok-soft: rgba(27, 94, 67, 0.10);
+  --warn: #b57414;
+  --warn-soft: rgba(181, 116, 20, 0.12);
+  --err: #a62639;
+  --err-soft: rgba(166, 38, 57, 0.09);
+  --err-border: rgba(166, 38, 57, 0.30);
+  --totp: #0f766e;
+  --totp-soft: rgba(15, 118, 110, 0.10);
+  --totp-border: rgba(15, 118, 110, 0.28);
+  --pwd-num: #1b5e43;
+  --pwd-sym: #a16207;
+  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --shadow-card: 0 2px 5px rgba(26, 28, 25, 0.08), 0 12px 28px rgba(26, 28, 25, 0.12);
+  --surface-subtle: rgba(26, 28, 25, 0.035);
+  --surface-subtle-hover: rgba(26, 28, 25, 0.065);
+  --scroll-thumb: rgba(26, 28, 25, 0.18);
+  --scroll-thumb-hover: rgba(26, 28, 25, 0.30);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111512;
+  --sidebar: #151a16;
+  --list-bg: #141915;
+  --panel: #1a211c;
+  --panel-elevated: #202822;
+  --panel-hover: #242d26;
+  --input-bg: #121713;
+  --line: rgba(236, 238, 233, 0.09);
+  --line-strong: rgba(236, 238, 233, 0.18);
+  --text: #eceee9;
+  --text-secondary: #adb5aa;
+  --muted: #7c8579;
+  --brand: #34b37e;
+  --brand-hover: #299a6b;
+  --brand-soft: rgba(52, 179, 126, 0.14);
+  --brand-border: rgba(52, 179, 126, 0.36);
+  --brand-fg: #0d1410;
+  --ok: #34b37e;
+  --ok-soft: rgba(52, 179, 126, 0.14);
+  --warn: #e5a43b;
+  --warn-soft: rgba(229, 164, 59, 0.14);
+  --err: #e5536b;
+  --err-soft: rgba(229, 83, 107, 0.13);
+  --err-border: rgba(229, 83, 107, 0.36);
+  --totp: #2dd4bf;
+  --totp-soft: rgba(45, 212, 191, 0.13);
+  --totp-border: rgba(45, 212, 191, 0.34);
+  --pwd-num: #34b37e;
+  --pwd-sym: #e5a43b;
+  --specular: inset 0 1px 0 rgba(236, 238, 233, 0.04);
+  --shadow-card: 0 2px 5px rgba(0, 0, 0, 0.32), 0 14px 32px rgba(0, 0, 0, 0.42);
+  --surface-subtle: rgba(236, 238, 233, 0.035);
+  --surface-subtle-hover: rgba(236, 238, 233, 0.07);
+  --scroll-thumb: rgba(236, 238, 233, 0.16);
+  --scroll-thumb-hover: rgba(236, 238, 233, 0.28);
 }
 
 * {
   box-sizing: border-box;
+}
+
+::selection {
+  background: var(--brand-soft);
+  color: var(--text);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 html,
@@ -120,7 +149,7 @@ body {
   flex-direction: column;
   justify-content: space-between;
   border: 1px solid var(--line-strong);
-  background: radial-gradient(circle at 15% 0%, var(--glow-a), transparent 60%), var(--panel);
+  background: var(--panel);
   box-shadow: var(--shadow-card);
   padding: 10px 13px 0;
 }
@@ -130,8 +159,8 @@ body {
   top: 0;
   left: 0;
   right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, var(--brand), var(--totp));
+  height: 1px;
+  background: var(--brand);
 }
 
 .hud-head {
@@ -152,8 +181,8 @@ body {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--totp);
-  box-shadow: 0 0 8px var(--totp-soft);
+  background: var(--brand);
+  box-shadow: none;
   flex: none;
 }
 
@@ -280,7 +309,7 @@ button.primary {
   border-radius: 7px;
   border: 1px solid transparent;
   background: var(--brand);
-  color: #ffffff;
+  color: var(--brand-fg);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
@@ -323,6 +352,6 @@ button.ghost:hover {
 .progress-bar {
   height: 100%;
   width: 100%;
-  background: linear-gradient(90deg, var(--brand), var(--totp));
+  background: var(--brand);
   transition: width 0.2s linear;
 }

@@ -25,9 +25,10 @@ function svgIcon(name, className = "ic sm") {
 function loadThemePref() {
   try {
     const raw = JSON.parse(localStorage.getItem(LOCAL_PREFS_KEY) || "{}");
-    return VALID_THEMES.has(raw.theme) ? raw.theme : "dark";
+    if (raw.themeSchema !== "specimen-v1") return "light";
+    return VALID_THEMES.has(raw.theme) ? raw.theme : "light";
   } catch {
-    return "dark";
+    return "light";
   }
 }
 

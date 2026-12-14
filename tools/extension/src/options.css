@@ -1,64 +1,88 @@
 :root,
-[data-theme="dark"] {
-  --bg: #09090b;
-  --bg-elevated: #0c0d10;
-  --panel: #14161c;
-  --panel-elevated: #191c24;
-  --panel-hover: #1d2029;
-  --input-bg: #0b0c10;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --text: #f4f4f6;
-  --text-secondary: #a1a7b3;
-  --muted: #717784;
-  --brand: #3b82f6;
-  --brand-hover: #2563eb;
-  --brand-soft: rgba(59, 130, 246, 0.16);
-  --brand-border: rgba(59, 130, 246, 0.36);
-  --ok: #10b981;
-  --err: #f43f5e;
-  --err-soft: rgba(244, 63, 94, 0.14);
-  --err-border: rgba(244, 63, 94, 0.35);
-  --ghost-bg: rgba(255, 255, 255, 0.05);
-  --ghost-hover: rgba(255, 255, 255, 0.1);
-  --switch-track: rgba(255, 255, 255, 0.14);
-  --switch-thumb: #f4f4f6;
-  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.28);
-  color-scheme: dark;
+[data-theme="light"] {
+  --bg: #f4f2ec;
+  --bg-elevated: #eae6dc;
+  --panel: #fcfbf7;
+  --panel-elevated: #fcfbf7;
+  --panel-hover: #f0eee7;
+  --input-bg: #fcfbf7;
+  --line: rgba(27, 94, 67, 0.18);
+  --line-strong: rgba(27, 94, 67, 0.32);
+  --text: #18251f;
+  --text-secondary: #46574f;
+  --muted: #6c7a73;
+  --brand: #1b5e43;
+  --brand-hover: #0f766e;
+  --brand-fg: #ffffff;
+  --brand-soft: rgba(27, 94, 67, 0.1);
+  --brand-border: rgba(27, 94, 67, 0.28);
+  --ok: #1b5e43;
+  --err: #9f2d2d;
+  --err-soft: rgba(159, 45, 45, 0.1);
+  --err-border: rgba(159, 45, 45, 0.3);
+  --ghost-bg: rgba(27, 94, 67, 0.05);
+  --ghost-hover: rgba(27, 94, 67, 0.1);
+  --switch-track: rgba(27, 94, 67, 0.16);
+  --switch-thumb: #ffffff;
+  --specular: none;
+  --shadow-card: 0 1px 2px rgba(27, 94, 67, 0.08);
+  --scroll-thumb: rgba(27, 94, 67, 0.28);
+  color-scheme: light;
 }
 
-[data-theme="light"] {
-  --bg: #f5f6f8;
-  --bg-elevated: #eef0f4;
-  --panel: #ffffff;
-  --panel-elevated: #ffffff;
-  --panel-hover: #f1f3f7;
-  --input-bg: #ffffff;
-  --line: rgba(15, 23, 42, 0.09);
-  --line-strong: rgba(15, 23, 42, 0.18);
-  --text: #0f172a;
-  --text-secondary: #475569;
-  --muted: #64748b;
-  --brand: #2563eb;
-  --brand-hover: #1d4ed8;
-  --brand-soft: rgba(37, 99, 235, 0.1);
-  --brand-border: rgba(37, 99, 235, 0.28);
-  --ok: #059669;
-  --err: #e11d48;
-  --err-soft: rgba(225, 29, 72, 0.1);
-  --err-border: rgba(225, 29, 72, 0.3);
-  --ghost-bg: rgba(15, 23, 42, 0.04);
-  --ghost-hover: rgba(15, 23, 42, 0.08);
-  --switch-track: rgba(15, 23, 42, 0.16);
-  --switch-thumb: #ffffff;
-  --specular: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
-  color-scheme: light;
+[data-theme="dark"] {
+  --bg: #111512;
+  --bg-elevated: #151a16;
+  --panel: #1a211c;
+  --panel-elevated: #202820;
+  --panel-hover: #242d26;
+  --input-bg: #141a16;
+  --line: rgba(232, 240, 234, 0.12);
+  --line-strong: rgba(232, 240, 234, 0.22);
+  --text: #edf3ee;
+  --text-secondary: #b6c4ba;
+  --muted: #87968c;
+  --brand: #34b37e;
+  --brand-hover: #4ac58f;
+  --brand-fg: #102019;
+  --brand-soft: rgba(52, 179, 126, 0.13);
+  --brand-border: rgba(52, 179, 126, 0.34);
+  --ok: #34b37e;
+  --err: #dc6b6b;
+  --err-soft: rgba(220, 107, 107, 0.13);
+  --err-border: rgba(220, 107, 107, 0.34);
+  --ghost-bg: rgba(232, 240, 234, 0.06);
+  --ghost-hover: rgba(232, 240, 234, 0.11);
+  --switch-track: rgba(232, 240, 234, 0.16);
+  --switch-thumb: #edf3ee;
+  --specular: none;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --scroll-thumb: rgba(232, 240, 234, 0.22);
+  color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
+}
+
+::selection {
+  background: var(--brand-soft);
+  color: var(--text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
 }
 
 body {
@@ -294,8 +318,8 @@ button:hover {
 button.primary {
   background: var(--brand);
   border-color: var(--brand-border);
-  color: #ffffff;
-  box-shadow: var(--specular);
+  color: var(--brand-fg);
+  box-shadow: var(--shadow-card);
 }
 
 button.primary:hover {

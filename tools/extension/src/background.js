@@ -27,7 +27,7 @@ const PENDING_TTL_MS = 3 * 60 * 1000; // 分步登录 / 跳转后保存提示保
 const DEFAULT_SETTINGS = {
   serverUrl: "",
   email: "",
-  theme: "dark",
+  theme: "light",
   lockMinutes: 0,
   persistSession: true,
   autofillOnLoad: false,
@@ -76,19 +76,27 @@ async function refreshRealtimeConnection(session) {
 async function getSettings() {
   const raw = await chrome.storage.local.get(SETTINGS_KEY);
   const stored = raw[SETTINGS_KEY] || {};
-  const hasPersist = Object.prototype.hasOwnProperty.call(stored, "persistSession");
-  const lockMinutes = !hasPersist && stored.lockMinutes === 15 ? 0 : (stored.lockMinutes ?? DEFAULT_SETTINGS.lockMinutes);
+  const needsThemeMigration = stored.themeSchema !== "specimen-v1";
+  const migrated = needsThemeMigration
+    ? { ...stored, theme: "light", themeSchema: "specimen-v1" }
+    : stored;
+  if (needsThemeMigration) {
+    await chrome.storage.local.set({ [SETTINGS_KEY]: migrated });
+  }
+  const hasPersist = Object.prototype.hasOwnProperty.call(migrated, "persistSession");
+  const lockMinutes = !hasPersist && migrated.lockMinutes === 15 ? 0 : (migrated.lockMinutes ?? DEFAULT_SETTINGS.lockMinutes);
   return {
     ...DEFAULT_SETTINGS,
-    ...stored,
+    ...migrated,
+    themeSchema: "specimen-v1",
     lockMinutes,
-    persistSession: hasPersist ? Boolean(stored.persistSession) : DEFAULT_SETTINGS.persistSession,
-    neverSaveDomains: Array.isArray(stored.neverSaveDomains) ? stored.neverSaveDomains : [],
+    persistSession: hasPersist ? Boolean(migrated.persistSession) : DEFAULT_SETTINGS.persistSession,
+    neverSaveDomains: Array.isArray(migrated.neverSaveDomains) ? migrated.neverSaveDomains : [],
   };
 }
 
 async function saveSettings(patch) {
-  const next = { ...(await getSettings()), ...patch };
+  const next = { ...(await getSettings()), ...patch, themeSchema: "specimen-v1" };
   await chrome.storage.local.set({ [SETTINGS_KEY]: next });
   const session = await readSession({ touch: false });
   if (patch.persistSession === false) {
