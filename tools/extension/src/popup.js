@@ -148,6 +148,7 @@ const state = {
 const systemThemeMq = window.matchMedia?.("(prefers-color-scheme: dark)") || null;
 
 function resolveTheme(mode) {
+  if (mode === "dark") return "dark";
   if (mode === "light") return "light";
   if (mode === "system") return systemThemeMq?.matches ? "dark" : "light";
   return "light";
@@ -163,7 +164,7 @@ function updateThemeButton(resolved) {
 }
 
 function applyTheme(mode) {
-  state.theme = mode === "light" || mode === "system" ? mode : "light";
+  state.theme = mode === "dark" || mode === "light" || mode === "system" ? mode : "light";
   const resolved = resolveTheme(state.theme);
   document.documentElement.dataset.theme = resolved;
   updateThemeButton(resolved);

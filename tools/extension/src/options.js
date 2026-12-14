@@ -30,13 +30,14 @@ const systemThemeMq = window.matchMedia?.("(prefers-color-scheme: dark)") || nul
 let currentThemeMode = "light";
 
 function resolveTheme(mode) {
+  if (mode === "dark") return "dark";
   if (mode === "light") return "light";
   if (mode === "system") return systemThemeMq?.matches ? "dark" : "light";
   return "light";
 }
 
 function applyTheme(mode) {
-  currentThemeMode = mode === "light" || mode === "system" ? mode : "light";
+  currentThemeMode = mode === "dark" || mode === "light" || mode === "system" ? mode : "light";
   document.documentElement.dataset.theme = resolveTheme(currentThemeMode);
 }
 
