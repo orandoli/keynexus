@@ -46,6 +46,9 @@ systemThemeMq?.addEventListener?.("change", () => {
 });
 
 function send(msg) {
+  if (!globalThis.chrome?.runtime?.sendMessage) {
+    return Promise.reject(new Error("当前不在扩展环境中"));
+  }
   return new Promise((resolve, reject) => {
     chrome.runtime.sendMessage(msg, (res) => {
       const lastError = chrome.runtime.lastError;
@@ -82,7 +85,14 @@ function renderNeverSave(domains) {
 }
 
 async function load() {
-  const settings = await send({ type: "settings" });
+  let settings;
+  try {
+    settings = await send({ type: "settings" });
+  } catch (err) {
+    applyTheme("light");
+    $("version").textContent = "预览模式";
+    return;
+  }
   const theme = settings.theme || "light";
   if ($("theme")) $("theme").value = theme;
   applyTheme(theme);
@@ -98,9 +108,12 @@ async function load() {
   $("realtimeSync").checked = settings.realtimeSync !== false;
   if ($("updateManifestUrl")) $("updateManifestUrl").value = settings.updateManifestUrl || "";
   renderNeverSave(settings.neverSaveDomains);
-  const ver = chrome.runtime.getManifest().version;
-  $("version").textContent = "版本 " + ver;
-  if ($("ext-cur-ver")) $("ext-cur-ver").textContent = "· 当前 v" + ver;
+  let ver = "";
+  try {
+    ver = chrome.runtime.getManifest().version;
+  } catch {}
+  $("version").textContent = ver ? "版本 " + ver : "预览模式";
+  if ($("ext-cur-ver")) $("ext-cur-ver").textContent = ver ? "· 当前 v" + ver : "";
 }
 
 async function save() {
