@@ -321,16 +321,17 @@ ok("收到推送后后台自动完成增量同步", afterWs.total === 2 && after
 
 console.log("[7.5] 持久化登录态：模拟重启浏览器免重新登录，网络抖动不误清会话");
 ok("解锁后已将持久化会话写入 storage.local", localStore.has("persistentSession"));
+const rawPersistedStr = JSON.stringify(localStore.get("persistentSession"));
+ok("持久化会话已加密，不含明文密码与 userKey", Boolean(rawPersistedStr) && !rawPersistedStr.includes("brand-new-github-pw") && !rawPersistedStr.includes("desk_pw") && !rawPersistedStr.includes(userKey.toB64()));
 sessionStore.clear();
 const stAfterRestart = await call({ type: "status" });
 const listAfterRestart = await call({ type: "list", scope: "all" });
 ok("清空 storage.session 模拟重启浏览器后仍处于已解锁状态", stAfterRestart.locked === false && listAfterRestart.total === 2, { stAfterRestart, listAfterRestart });
 
 // 模拟 accessToken 过期且刷新接口遇短暂网络断开时，不清空持久化会话
-const savedSession = localStore.get("persistentSession");
-savedSession.tokenExpiresAt = 0;
-localStore.set("persistentSession", savedSession);
-sessionStore.set("session", structuredClone(savedSession));
+const s = structuredClone(sessionStore.get("session"));
+s.tokenExpiresAt = 0;
+sessionStore.set("session", s);
 bg.__setTestTransports({
   fetchImpl: async () => { throw new Error("network offline"); },
   WebSocketImpl: MockWebSocket,

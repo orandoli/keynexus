@@ -16,6 +16,7 @@ import { filterForUrl, buildDomainGroups, rankCandidates, hostOf, hasAppUri, res
 import { generatePassword, generatePin } from "./lib/generator.js";
 import { RealtimeHub } from "./lib/realtime.js";
 import { checkClientUpdate } from "./lib/updater.js";
+import { getDeviceWrapKey, sealJson, openJson } from "./lib/securestore.js";
 
 const SETTINGS_KEY = "settings";
 const SESSION_KEY = "session";
@@ -129,9 +130,9 @@ async function readSession({ touch = true } = {}) {
   let session = raw[SESSION_KEY] || null;
   if (!session) {
     if (settings.persistSession !== false) {
-      const persisted = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
-      if (persisted[PERSISTENT_SESSION_KEY]) {
-        session = persisted[PERSISTENT_SESSION_KEY];
+      const persisted = await loadPersistedSession();
+      if (persisted) {
+        session = persisted;
         await chrome.storage.session.set({ [SESSION_KEY]: session });
       }
     }
@@ -162,11 +163,42 @@ async function readSession({ touch = true } = {}) {
   return session;
 }
 
+async function persistSession(session) {
+  const wrapKey = await getDeviceWrapKey();
+  const sealed = await sealJson(wrapKey, session);
+  await chrome.storage.local.set({ [PERSISTENT_SESSION_KEY]: { v: 2, sealed } });
+}
+
+async function loadPersistedSession() {
+  const raw = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
+  const rec = raw[PERSISTENT_SESSION_KEY];
+  if (!rec) return null;
+  if (rec.v === 2 && rec.sealed) {
+    try {
+      const wrapKey = await getDeviceWrapKey();
+      return await openJson(wrapKey, rec.sealed);
+    } catch {
+      await chrome.storage.local.remove([PERSISTENT_SESSION_KEY]);
+      return null;
+    }
+  }
+  // Legacy plaintext migration: record has userKeyB64 directly.
+  if (rec.userKeyB64) {
+    try {
+      await persistSession(rec);
+    } catch {
+      // Keep returning the migrated session even if re-sealing fails transiently.
+    }
+    return rec;
+  }
+  return null;
+}
+
 async function writeSession(session) {
   await chrome.storage.session.set({ [SESSION_KEY]: session });
   const settings = await getSettings();
   if (settings.persistSession !== false) {
-    await chrome.storage.local.set({ [PERSISTENT_SESSION_KEY]: session });
+    await persistSession(session);
   } else {
     await chrome.storage.local.remove([PERSISTENT_SESSION_KEY]);
   }
@@ -309,11 +341,8 @@ async function ensureToken(session, { force = false } = {}) {
 
   if (!force) {
     // 另一个标签页可能已经刷新过，先检查当前会话和持久会话。
-    const [sessionRaw, localRaw] = await Promise.all([
-      chrome.storage.session.get(SESSION_KEY),
-      chrome.storage.local.get(PERSISTENT_SESSION_KEY),
-    ]);
-    const current = sessionRaw[SESSION_KEY] || localRaw[PERSISTENT_SESSION_KEY];
+    const sessionRaw = await chrome.storage.session.get(SESSION_KEY);
+    const current = sessionRaw[SESSION_KEY] || (await loadPersistedSession());
     if (current?.accessToken && Date.now() < (current.tokenExpiresAt || 0)) {
       session.accessToken = current.accessToken;
       session.refreshToken = current.refreshToken;
@@ -333,10 +362,8 @@ async function ensureToken(session, { force = false } = {}) {
       session.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
       await writeSession(session);
       // 令牌轮换后立刻把新令牌写回持久会话，避免 SW 被回收后旧 refreshToken 失效
-      const persisted = await chrome.storage.local.get(PERSISTENT_SESSION_KEY);
-      if (persisted[PERSISTENT_SESSION_KEY]) {
-        await chrome.storage.local.set({ [PERSISTENT_SESSION_KEY]: session });
-      }
+      const hasPersisted = Boolean((await chrome.storage.local.get(PERSISTENT_SESSION_KEY))[PERSISTENT_SESSION_KEY]);
+      if (hasPersisted) await persistSession(session);
       await refreshRealtimeConnection(session);
       return session.accessToken;
     } catch (err) {
