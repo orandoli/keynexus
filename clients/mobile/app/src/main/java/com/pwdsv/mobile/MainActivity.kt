@@ -9,6 +9,9 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Color
 import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +19,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -42,10 +46,15 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -355,6 +364,171 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButtonText("改用 PIN 或主密码")
                     .build()
                 prompt.authenticate(info)
+            }
+        }
+
+        private val bioKeyAlias = "pwdsv_bio_key_v1"
+        private val bioPrefsName = "pwdsv_bio_prefs"
+        private val bioSecretKey = "bio_secret_v1"
+
+        private fun bioPrefs() = getSharedPreferences(bioPrefsName, Context.MODE_PRIVATE)
+
+        private fun getOrCreateBioKey(): SecretKey {
+            loadBioKey()?.let { return it }
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            val builder = KeyGenParameterSpec.Builder(
+                bioKeyAlias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            }
+            generator.init(builder.build())
+            return generator.generateKey()
+        }
+
+        private fun loadBioKey(): SecretKey? {
+            return runCatching {
+                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                (ks.getEntry(bioKeyAlias, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            }.getOrNull()
+        }
+
+        private fun clearBioStorage() {
+            runCatching {
+                bioPrefs().edit().remove(bioSecretKey).apply()
+                val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                if (ks.containsAlias(bioKeyAlias)) ks.deleteEntry(bioKeyAlias)
+            }
+        }
+
+        @JavascriptInterface
+        fun canUseStrongBiometric(): Boolean {
+            val bm = BiometricManager.from(this@MainActivity)
+            return bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+        }
+
+        @JavascriptInterface
+        fun hasBioSecret(): Boolean {
+            return !bioPrefs().getString(bioSecretKey, null).isNullOrEmpty()
+        }
+
+        @JavascriptInterface
+        fun clearBioSecret() {
+            clearBioStorage()
+        }
+
+        @JavascriptInterface
+        fun bioSealAsync(callbackId: String, plaintext: String) {
+            mainHandler.post {
+                runCatching {
+                    clearBioStorage()
+                    val key = getOrCreateBioKey()
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.ENCRYPT_MODE, key)
+                    val executor = ContextCompat.getMainExecutor(this@MainActivity)
+                    val prompt = BiometricPrompt(
+                        this@MainActivity,
+                        executor,
+                        object : BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                try {
+                                    val c = result.cryptoObject?.cipher ?: throw IllegalStateException("no cipher")
+                                    val ct = c.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+                                    val stored = "${Base64.encodeToString(c.iv, Base64.NO_WRAP)}:${Base64.encodeToString(ct, Base64.NO_WRAP)}"
+                                    bioPrefs().edit().putString(bioSecretKey, stored).apply()
+                                    evalCallback(callbackId, JSONObject().put("ok", true).toString())
+                                } catch (e: Exception) {
+                                    evalCallback(callbackId, JSONObject().put("ok", false).put("error", e.message ?: e.toString()).toString())
+                                }
+                            }
+
+                            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                evalCallback(callbackId, JSONObject().put("ok", false).put("error", errString.toString()).toString())
+                            }
+                        },
+                    )
+                    val info = BiometricPrompt.PromptInfo.Builder()
+                        .setTitle("解锁 KeyNexus")
+                        .setSubtitle("验证指纹以绑定快捷解锁")
+                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                        .setNegativeButtonText("暂不启用")
+                        .build()
+                    prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
+                }.onFailure { err ->
+                    evalCallback(callbackId, JSONObject().put("ok", false).put("error", err.message ?: err.toString()).toString())
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun bioOpenAsync(callbackId: String) {
+            mainHandler.post {
+                val stored = bioPrefs().getString(bioSecretKey, null)
+                if (stored.isNullOrEmpty()) {
+                    evalCallback(callbackId, JSONObject().put("ok", false).put("error", "尚未绑定指纹").toString())
+                    return@post
+                }
+                val parts = stored.split(":")
+                if (parts.size != 2) {
+                    clearBioStorage()
+                    evalCallback(callbackId, JSONObject().put("ok", false).put("error", "尚未绑定指纹").toString())
+                    return@post
+                }
+                val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+                val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+
+                val cipher: Cipher
+                try {
+                    val key = loadBioKey()
+                    if (key == null) {
+                        clearBioStorage()
+                        evalCallback(callbackId, JSONObject().put("ok", false).put("invalidated", true).toString())
+                        return@post
+                    }
+                    cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                } catch (e: KeyPermanentlyInvalidatedException) {
+                    clearBioStorage()
+                    evalCallback(callbackId, JSONObject().put("ok", false).put("invalidated", true).toString())
+                    return@post
+                } catch (e: Exception) {
+                    evalCallback(callbackId, JSONObject().put("ok", false).put("error", e.message ?: e.toString()).toString())
+                    return@post
+                }
+
+                val executor = ContextCompat.getMainExecutor(this@MainActivity)
+                val prompt = BiometricPrompt(
+                    this@MainActivity,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            try {
+                                val c = result.cryptoObject?.cipher ?: throw IllegalStateException("no cipher")
+                                val plain = c.doFinal(ct)
+                                evalCallback(callbackId, JSONObject().put("ok", true).put("plaintext", String(plain, Charsets.UTF_8)).toString())
+                            } catch (e: Exception) {
+                                evalCallback(callbackId, JSONObject().put("ok", false).put("error", e.message ?: e.toString()).toString())
+                            }
+                        }
+
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            evalCallback(callbackId, JSONObject().put("ok", false).put("error", errString.toString()).toString())
+                        }
+                    },
+                )
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("解锁 KeyNexus")
+                    .setSubtitle("验证指纹快速开启密码中枢")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButtonText("改用 PIN 或主密码")
+                    .build()
+                prompt.authenticate(info, BiometricPrompt.CryptoObject(cipher))
             }
         }
 

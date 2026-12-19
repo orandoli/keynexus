@@ -14,6 +14,7 @@ import { generatePassword, estimateStrength } from "./lib/generator.js";
 import { RealtimeHub } from "./lib/realtime.js";
 import { PRESET_PROVIDERS, parsePasswordFile, testProviderConnection, fetchProviderModels } from "./lib/importer/index.js";
 import { checkClientUpdate } from "./lib/updater.js";
+import { derivePinKey, randomSalt, sealJson, openJson, b64, unb64 } from "./lib/securestore.js";
 
 const native = window.PwdsvAndroid || null;
 let cbSeq = 1;
@@ -362,6 +363,7 @@ async function ensureToken({ force = false } = {}) {
       s.accessToken = t.accessToken;
       s.refreshToken = t.refreshToken;
       s.tokenExpiresAt = Date.now() + (t.expiresIn || 3600) * 1000 - 60000;
+      saveQuickTokens(s);
       saveAutoSession();
       return s.accessToken;
     } catch (err) {
@@ -381,7 +383,9 @@ async function ensureToken({ force = false } = {}) {
 
 function saveAutoSession() {
   const s = state.session;
-  if (!s || getSecurityPrefs().keepSignedIn === false) return;
+  if (!s) return;
+  saveQuickTokens(s);
+  if (getSecurityPrefs().keepSignedIn === false) return;
   secureSet("auto_session_v1", JSON.stringify({
     serverUrl: s.serverUrl,
     email: s.email,
@@ -421,29 +425,102 @@ function syncAutofillMemory() {
 
 /* --------------------------------------------------- 快捷解锁（指纹 / PIN） */
 
+const QUICK_UNLOCK_KEY = "quick_unlock_v3";
+const QUICK_TOKENS_KEY = "quick_tokens_v1";
+const LEGACY_QUICK_KEY = "quick_unlock_v2";
+const PIN_ITERS = 210000;
+const PIN_MAX_FAILED = 5;
+
 function getQuickUnlockRecord() {
   try {
-    const raw = secureGet("quick_unlock_v2");
+    const raw = secureGet(QUICK_UNLOCK_KEY);
+    const rec = raw ? JSON.parse(raw) : null;
+    return rec && rec.v === 3 ? rec : null;
+  } catch {
+    return null;
+  }
+}
+
+function getQuickTokens() {
+  try {
+    const raw = secureGet(QUICK_TOKENS_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-function saveQuickUnlockRecord(pin, sessionObj) {
+function saveQuickTokens(sessionObj) {
+  if (!getQuickUnlockRecord()) return;
   secureSet(
-    "quick_unlock_v2",
+    QUICK_TOKENS_KEY,
     JSON.stringify({
-      pin,
-      email: sessionObj.email,
-      serverUrl: sessionObj.serverUrl,
-      insecureTls: sessionObj.insecureTls,
-      userId: sessionObj.userId,
-      keyId: sessionObj.keyId,
-      userKeyB64: sessionObj.userKey.toB64(),
-      refreshToken: sessionObj.refreshToken,
+      refreshToken: sessionObj.refreshToken || "",
+      accessToken: sessionObj.accessToken || "",
+      tokenExpiresAt: sessionObj.tokenExpiresAt || 0,
     }),
   );
+}
+
+async function saveQuickUnlockRecord(pin, sessionObj) {
+  const salt = randomSalt(16);
+  const pinKey = await derivePinKey(pin, salt, PIN_ITERS);
+  const sealed = await sealJson(pinKey, {
+    userKeyB64: sessionObj.userKey.toB64(),
+    userId: sessionObj.userId || "",
+    keyId: sessionObj.keyId || null,
+  });
+  secureSet(
+    QUICK_UNLOCK_KEY,
+    JSON.stringify({
+      v: 3,
+      salt: b64(salt),
+      iterations: PIN_ITERS,
+      sealed,
+      email: sessionObj.email,
+      serverUrl: sessionObj.serverUrl,
+      insecureTls: Boolean(sessionObj.insecureTls),
+      failed: 0,
+    }),
+  );
+  secureSet(
+    QUICK_TOKENS_KEY,
+    JSON.stringify({
+      refreshToken: sessionObj.refreshToken || "",
+      accessToken: sessionObj.accessToken || "",
+      tokenExpiresAt: sessionObj.tokenExpiresAt || 0,
+    }),
+  );
+}
+
+function clearQuickUnlock() {
+  secureRemove(QUICK_UNLOCK_KEY);
+  secureRemove(QUICK_TOKENS_KEY);
+  native?.clearBioSecret?.();
+}
+
+async function migrateLegacyQuickUnlock() {
+  try {
+    const raw = secureGet(LEGACY_QUICK_KEY);
+    if (!raw) return;
+    const old = JSON.parse(raw);
+    if (old?.pin && old?.userKeyB64) {
+      await saveQuickUnlockRecord(old.pin, {
+        userKey: SymmetricCryptoKey.fromB64(old.userKeyB64),
+        userId: old.userId,
+        keyId: old.keyId,
+        email: old.email,
+        serverUrl: old.serverUrl,
+        insecureTls: old.insecureTls,
+        refreshToken: old.refreshToken,
+        accessToken: "",
+        tokenExpiresAt: 0,
+      });
+    }
+    secureRemove(LEGACY_QUICK_KEY);
+  } catch {
+    /* 迁移失败则忽略，走主密码登录 */
+  }
 }
 
 function showAuthView(preferQuick = true) {
@@ -463,23 +540,27 @@ function showAuthView(preferQuick = true) {
 
   if (useQuick) {
     $("m-quick-account").textContent = `${quick.email} · ${quick.serverUrl}`;
-    $("btn-m-bio").hidden = !(native && native.canUseBiometric());
+    $("btn-m-bio").hidden = !(useQuick && Boolean(native?.hasBioSecret?.()));
   }
 }
 
 $("btn-m-use-master").addEventListener("click", () => showAuthView(false));
 
-async function restoreFromQuickRecord(quick) {
+async function restoreFromQuickSecret(quick, secretObj) {
+  const tokens = getQuickTokens();
+  if (!tokens?.refreshToken && !tokens?.accessToken) {
+    throw new Error("本地快捷登录令牌已失效，请用主密码重新登录");
+  }
   const api = makeApi(quick.serverUrl, quick.insecureTls);
-  const refreshed = await api.refresh(quick.refreshToken);
-  const userKey = SymmetricCryptoKey.fromB64(quick.userKeyB64);
+  const userKey = SymmetricCryptoKey.fromB64(secretObj.userKeyB64);
+  const refreshed = await api.refresh(tokens.refreshToken);
   const syncData = await api.sync(refreshed.accessToken);
   const vault = await decryptSync(syncData, userKey);
 
   state.session = {
     userKey,
-    userId: syncData.profile?.id || quick.userId,
-    keyId: syncData.userDecryption?.userKeyId || quick.keyId || null,
+    userId: syncData.profile?.id || secretObj.userId || "",
+    keyId: syncData.userDecryption?.userKeyId || secretObj.keyId || null,
     email: quick.email,
     serverUrl: quick.serverUrl,
     insecureTls: Boolean(quick.insecureTls),
@@ -489,7 +570,7 @@ async function restoreFromQuickRecord(quick) {
   };
   state.items = vault.items;
   state.folders = vault.folders;
-  saveQuickUnlockRecord(quick.pin, state.session);
+  saveQuickTokens(state.session);
   saveAutoSession();
   await enterMobileApp();
 }
@@ -497,14 +578,24 @@ async function restoreFromQuickRecord(quick) {
 $("btn-m-bio").addEventListener("click", async () => {
   const quick = getQuickUnlockRecord();
   if (!quick || !native) return;
-  const res = await callNativeAsync((cbId) => native.promptBiometric(cbId));
-  if (res?.ok) {
+  const res = await callNativeAsync((cbId) => native.bioOpenAsync(cbId));
+  if (res?.ok && res.plaintext) {
     try {
-      await restoreFromQuickRecord(quick);
+      await restoreFromQuickSecret(quick, JSON.parse(res.plaintext));
       toast("生物识别解锁成功");
     } catch (e) {
       $("m-quick-err").hidden = false;
       $("m-quick-err").textContent = String(e.message || e);
+    }
+  } else if (res?.invalidated) {
+    $("btn-m-bio").hidden = true;
+    $("m-quick-err").hidden = false;
+    $("m-quick-err").textContent = "指纹已变更，请用 PIN 或主密码登录";
+  } else if (res?.error) {
+    const canceled = /cancel|取消|用户取消/i.test(String(res.error));
+    if (!canceled) {
+      $("m-quick-err").hidden = false;
+      $("m-quick-err").textContent = String(res.error);
     }
   }
 });
@@ -516,13 +607,31 @@ $("m-quick-form").addEventListener("submit", async (e) => {
   errEl.hidden = true;
   if (!quick) return;
 
-  if ($("m-pin-in").value.trim() !== quick.pin) {
+  const pin = $("m-pin-in").value.trim();
+  let secretObj;
+  try {
+    const pinKey = await derivePinKey(pin, unb64(quick.salt), quick.iterations || PIN_ITERS);
+    secretObj = await openJson(pinKey, quick.sealed);
+  } catch {
+    quick.failed = (Number(quick.failed) || 0) + 1;
+    if (quick.failed >= PIN_MAX_FAILED) {
+      clearQuickUnlock();
+      showAuthView(false);
+      const masterErr = $("m-master-err");
+      masterErr.hidden = false;
+      masterErr.textContent = "PIN 连续输错 5 次，已销毁本机快捷凭据，请使用主密码登录";
+      return;
+    }
+    secureSet(QUICK_UNLOCK_KEY, JSON.stringify(quick));
     errEl.hidden = false;
-    errEl.textContent = "PIN 不正确";
+    errEl.textContent = "PIN 错误，还剩 " + (PIN_MAX_FAILED - quick.failed) + " 次";
     return;
   }
+
+  quick.failed = 0;
+  secureSet(QUICK_UNLOCK_KEY, JSON.stringify(quick));
   try {
-    await restoreFromQuickRecord(quick);
+    await restoreFromQuickSecret(quick, secretObj);
     $("m-pin-in").value = "";
   } catch (err) {
     errEl.hidden = false;
@@ -600,7 +709,23 @@ $("m-master-form").addEventListener("submit", async (e) => {
 
     secureSet("last_account", JSON.stringify({ serverUrl, email, insecureTls }));
     if (setupPin.length >= 4) {
-      saveQuickUnlockRecord(setupPin, state.session);
+      await saveQuickUnlockRecord(setupPin, state.session);
+      if (native?.canUseStrongBiometric?.()) {
+        try {
+          await callNativeAsync((cbId) =>
+            native.bioSealAsync(
+              cbId,
+              JSON.stringify({
+                userKeyB64: state.session.userKey.toB64(),
+                userId: state.session.userId || "",
+                keyId: state.session.keyId || null,
+              }),
+            ),
+          );
+        } catch {
+          /* 用户取消或失败时忽略，继续登录 */
+        }
+      }
     }
     if (keepSignedIn) saveAutoSession();
     else secureRemove("auto_session_v1");
@@ -2206,4 +2331,7 @@ $("m-theme")?.addEventListener("change", (e) => {
 });
 
 loadMobileProviders();
-restoreAutoSessionOnLaunch();
+(async () => {
+  await migrateLegacyQuickUnlock();
+  await restoreAutoSessionOnLaunch();
+})();
