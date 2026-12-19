@@ -43,7 +43,8 @@
 
         <!-- 主密码登录 -->
         <form id="master-unlock-form" class="auth-form" autocomplete="off">
-          <label class="field">
+          <div class="server-saved-row" id="auth-server-saved" hidden><span>已连接私有服务器</span><button type="button" class="server-change-btn" id="btn-auth-change-server">更改</button></div>
+          <label class="field" id="auth-server-field">
             <span>KeyNexus 服务器地址</span>
             <input id="auth-server" type="url" placeholder="https://vault.example.com 或 https://100.x.x.x:8443" spellcheck="false" required />
           </label>
@@ -61,13 +62,13 @@
             <span>主密码</span>
             <input id="auth-password" type="password" placeholder="仅在本机内存派生密钥，永不上传" required />
           </label>
-          <label class="check-row">
+          <label class="check-row" id="auth-insecure-tls-row">
             <input id="auth-insecure-tls" type="checkbox" />
             <span>信任局域网 / Tailscale 自签 HTTPS 证书</span>
           </label>
           <label class="check-row">
             <input id="auth-keep-signed-in" type="checkbox" checked />
-            <span>保持本机登录（下次打开免输主密码）</span>
+            <span>保持本机登录（30 天内免输主密码）</span>
           </label>
 
           <div id="auth-2fa-box" class="twofactor-box" hidden>

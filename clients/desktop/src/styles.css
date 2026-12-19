@@ -1829,3 +1829,8 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+.server-saved-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; border:1px solid var(--line); border-radius:var(--radius-sm); background:var(--surface-subtle); color:var(--text-secondary); font-size:12.5px; }
+.server-saved-row[hidden] { display:none; }
+.server-change-btn { background:none; border:none; padding:2px 4px; color:var(--brand); font-size:12.5px; font-weight:600; cursor:pointer; }
+.server-change-btn:hover { text-decoration:underline; }

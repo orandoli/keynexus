@@ -75,7 +75,10 @@ const DEFAULT_PREFS = {
   updateManifestUrl: "",
   theme: "light",
   themeSchema: "specimen-v1",
+  masterAuthAt: 0,
 };
+
+const MASTER_REAUTH_MS = 30 * 24 * 60 * 60 * 1000;
 
 function loadPrefs() {
   try {
@@ -89,6 +92,7 @@ function loadPrefs() {
       lockMinutes: !hasKeepSignedIn && (raw.lockMinutes === 30 || raw.lockMinutes == null) ? 0 : (raw.lockMinutes ?? 0),
       theme: needsThemeMigration ? "light" : (VALID_THEMES.has(raw.theme) ? raw.theme : "light"),
       themeSchema: "specimen-v1",
+      masterAuthAt: Number(raw.masterAuthAt) > 0 ? Number(raw.masterAuthAt) : Date.now(),
     };
     if (!prefs.deviceId) {
       prefs.deviceId = crypto.randomUUID();
@@ -107,6 +111,14 @@ function savePrefs(patch) {
   state.prefs = next;
   localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(next));
   return next;
+}
+
+function masterReauthDue() {
+  return Date.now() - Number(state.prefs.masterAuthAt || 0) >= MASTER_REAUTH_MS;
+}
+
+function redactUrls(msg) {
+  return String(msg ?? "").replace(/https?:\/\/[^\s)"'<>]+/gi, "服务器");
 }
 
 function makeTauriFetch(insecureTls = false) {
@@ -242,6 +254,9 @@ function touchActivity() {
   }
 }
 ["mousedown", "keydown"].forEach((ev) => document.addEventListener(ev, touchActivity, true));
+setInterval(() => {
+  if (state.session && masterReauthDue()) lockVault("已满 30 天，请重新验证主密码");
+}, 60 * 60 * 1000);
 
 function stopAuthPaneTimer() {
   if (state.authPaneTimer) clearInterval(state.authPaneTimer);
@@ -523,20 +538,32 @@ function showUnlockForms(preferPin = true) {
   $("auth-keep-signed-in").checked = state.prefs.keepSignedIn !== false;
   if ($("st-keep-signed-in")) $("st-keep-signed-in").checked = state.prefs.keepSignedIn !== false;
 
-  const usePin = preferPin && state.hasPinConfigured;
+  const hasServer = Boolean(state.prefs.serverUrl);
+  if ($("auth-server-field")) $("auth-server-field").hidden = hasServer;
+  if ($("auth-insecure-tls-row")) $("auth-insecure-tls-row").hidden = hasServer;
+  if ($("auth-server-saved")) $("auth-server-saved").hidden = !hasServer;
+
+  const usePin = preferPin && state.hasPinConfigured && !masterReauthDue();
   $("pin-unlock-form").hidden = !usePin;
   $("master-unlock-form").hidden = usePin;
   $("pin-error").hidden = true;
   $("master-error").hidden = true;
 
   if (usePin) {
-    $("pin-account-hint").textContent = `账号：${state.pinMeta?.email || state.prefs.email} · ${state.pinMeta?.serverUrl || state.prefs.serverUrl}`;
+    $("pin-account-hint").textContent = `账号：${state.pinMeta?.email || state.prefs.email}`;
     $("pin-input").value = "";
     setTimeout(() => $("pin-input").focus(), 50);
   } else {
     setTimeout(() => (state.prefs.serverUrl ? $("auth-password") : $("auth-server")).focus(), 50);
   }
 }
+
+$("btn-auth-change-server")?.addEventListener("click", () => {
+  $("auth-server-field").hidden = false;
+  $("auth-insecure-tls-row").hidden = false;
+  $("auth-server-saved").hidden = true;
+  $("auth-server").focus();
+});
 
 $("btn-switch-master").addEventListener("click", () => showUnlockForms(false));
 $("auth-2fa-provider").addEventListener("change", () => {
@@ -558,7 +585,7 @@ $("btn-auth-email-otp").addEventListener("click", async () => {
     showToast("已通知服务器发送邮件验证码");
   } catch (e) {
     $("master-error").hidden = false;
-    $("master-error").textContent = String(e.message || e);
+    $("master-error").textContent = redactUrls(e.message || e);
   } finally {
     btn.disabled = false;
   }
@@ -637,7 +664,7 @@ $("master-unlock-form").addEventListener("submit", async (e) => {
     state.folders = vault.folders;
     state.domains = vault.domains;
 
-    savePrefs({ serverUrl, email, insecureTls, keepSignedIn });
+    savePrefs({ serverUrl, email, insecureTls, keepSignedIn, masterAuthAt: Date.now() });
     sessionStorage.removeItem("pwdsv_desktop_explicit_lock");
     if (keepSignedIn) await persistAutoSession();
     else await invoke("clear_auto_session").catch(() => {});
@@ -658,7 +685,7 @@ $("master-unlock-form").addEventListener("submit", async (e) => {
     await enterWorkspace();
   } catch (err) {
     errEl.hidden = false;
-    errEl.textContent = String(err.message || err);
+    errEl.textContent = redactUrls(err.message || err);
   } finally {
     btn.disabled = false;
     btn.textContent = origText;
@@ -694,6 +721,12 @@ $("pin-unlock-form").addEventListener("submit", async (e) => {
   btn.disabled = true;
 
   try {
+    if (masterReauthDue()) {
+      showUnlockForms(false);
+      $("master-error").hidden = false;
+      $("master-error").textContent = "距上次主密码验证已满 30 天，请重新输入主密码";
+      return;
+    }
     const pin = $("pin-input").value.trim();
     const secretJson = await invoke("unlock_pin_vault", { pin });
     const data = JSON.parse(secretJson);
@@ -730,10 +763,10 @@ $("pin-unlock-form").addEventListener("submit", async (e) => {
     if (!state.hasPinConfigured) {
       showUnlockForms(false);
       $("master-error").hidden = false;
-      $("master-error").textContent = String(err.message || err);
+      $("master-error").textContent = redactUrls(err.message || err);
     } else {
       errEl.hidden = false;
-      errEl.textContent = String(err.message || err);
+      errEl.textContent = redactUrls(err.message || err);
     }
   } finally {
     btn.disabled = false;
@@ -848,6 +881,13 @@ async function backgroundSyncAfterRestore() {
 
 async function restoreAutoSessionOnStartup() {
   await refreshPinStatus();
+  if (masterReauthDue()) {
+    await invoke("clear_auto_session").catch(() => {});
+    showUnlockForms(false);
+    $("master-error").hidden = false;
+    $("master-error").textContent = "距上次主密码验证已满 30 天，请重新输入主密码";
+    return;
+  }
   if (state.prefs.keepSignedIn === false) {
     showUnlockForms(true);
     return;
