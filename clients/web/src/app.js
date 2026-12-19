@@ -13,10 +13,12 @@ import { generatePassword, estimateStrength } from "./lib/generator.js";
 import { RealtimeHub } from "./lib/realtime.js";
 import { PRESET_PROVIDERS, parsePasswordFile, testProviderConnection, fetchProviderModels } from "./lib/importer/index.js";
 import { compareSemver, fetchReleaseCatalog, checkClientUpdate } from "./lib/updater.js";
+import { getDeviceWrapKey, sealJson, openJson, keyFingerprint } from "./lib/securestore.js";
 
 const WEB_APP_VERSION = "2.3.0";
 const PREFS_KEY = "pwdsv_web_prefs_v1";
-const SESSION_KEY = "keynexus_web_session_v1";
+const SESSION_KEY = "keynexus_web_session_v2";
+const LEGACY_SESSION_KEY = "keynexus_web_session_v1";
 const VAULT_CACHE_KEY = "keynexus_web_vault_cache_v1";
 const PROVIDERS_KEY = "pwdsv_web_ai_providers_v1";
 let lastPersistTouchAt = 0;
@@ -95,16 +97,22 @@ function loadPrefs() {
   }
 }
 
+async function wrapUserKeyForSession(userKey) {
+  return sealJson(await getDeviceWrapKey(), { userKeyB64: userKey.toB64() });
+}
+
 function persistWebSession(session) {
   try {
     if (state.prefs.keepSignedIn === false || !session?.userKey) {
       localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(LEGACY_SESSION_KEY);
       return;
     }
+    if (!session.wrappedUserKey) return;
     localStorage.setItem(
       SESSION_KEY,
       JSON.stringify({
-        userKeyB64: session.userKey.toB64(),
+        wrappedUserKey: session.wrappedUserKey,
         userId: session.userId || "",
         keyId: session.keyId || null,
         email: session.email || "",
@@ -130,7 +138,7 @@ async function persistWebVaultCache(session) {
       domains: state.domains ?? null,
     }));
     localStorage.setItem(VAULT_CACHE_KEY, JSON.stringify({
-      userKeyB64: session.userKey.toB64(),
+      keyFp: await keyFingerprint(session.userKey),
       payload,
       cachedAt: Date.now(),
     }));
@@ -143,7 +151,11 @@ async function loadWebVaultCache(userKey) {
   if (!userKey) return false;
   try {
     const saved = JSON.parse(localStorage.getItem(VAULT_CACHE_KEY) || "null");
-    if (!saved?.payload || saved.userKeyB64 !== userKey.toB64()) return false;
+    if (saved?.userKeyB64 && !saved.keyFp) {
+      localStorage.removeItem(VAULT_CACHE_KEY);
+      return false;
+    }
+    if (!saved?.payload || !saved.keyFp || saved.keyFp !== (await keyFingerprint(userKey))) return false;
     const vault = JSON.parse(await decryptText(userKey, saved.payload));
     if (!Array.isArray(vault?.items)) return false;
     state.items = vault.items;
@@ -158,6 +170,7 @@ async function loadWebVaultCache(userKey) {
 function clearPersistedWebSession() {
   try {
     localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(LEGACY_SESSION_KEY);
     localStorage.removeItem(VAULT_CACHE_KEY);
   } catch {
     // Ignore storage cleanup failures.
@@ -901,6 +914,7 @@ $("unlock-form").addEventListener("submit", async (e) => {
       refreshToken: tokens.refreshToken,
       tokenExpiresAt: Date.now() + (tokens.expiresIn || 3600) * 1000 - 60000,
     };
+    state.session.wrappedUserKey = await wrapUserKeyForSession(userKey);
     state.items = vault.items;
     state.folders = vault.folders;
     state.domains = vault.domains;
@@ -2951,8 +2965,16 @@ $("btn-st-save").addEventListener("click", () => {
   applyTheme(theme);
   if (!keepSignedIn) clearPersistedWebSession();
   else if (state.session) {
-    persistWebSession(state.session);
-    persistWebVaultCache(state.session);
+    if (!state.session.wrappedUserKey) {
+      wrapUserKeyForSession(state.session.userKey).then((w) => {
+        state.session.wrappedUserKey = w;
+        persistWebSession(state.session);
+        persistWebVaultCache(state.session);
+      }).catch(() => {});
+    } else {
+      persistWebSession(state.session);
+      persistWebVaultCache(state.session);
+    }
   }
   touchActivity();
   showToast("偏好设置已保存");
@@ -2969,21 +2991,70 @@ async function restoreWebSession() {
   } catch {
     saved = null;
   }
-  if (!saved?.userKeyB64 || !saved?.serverUrl || (!saved?.refreshToken && !saved?.accessToken)) {
-    showAuthView();
-    return;
-  }
   const idleMins = Number(state.prefs.lockMinutes || 0);
-  if (idleMins > 0 && saved.lastActiveAt && Date.now() - saved.lastActiveAt > idleMins * 60000) {
-    clearPersistedWebSession();
-    showAuthView();
-    showToast("空闲超时，网页端已自动锁定");
-    return;
+  if (saved) {
+    if (!saved.wrappedUserKey || !saved.serverUrl || (!saved.refreshToken && !saved.accessToken)) {
+      showAuthView();
+      return;
+    }
+    if (idleMins > 0 && saved.lastActiveAt && Date.now() - saved.lastActiveAt > idleMins * 60000) {
+      clearPersistedWebSession();
+      showAuthView();
+      showToast("空闲超时，网页端已自动锁定");
+      return;
+    }
+  } else {
+    // 尝试迁移 v1（明文 userKeyB64）会话记录到 v2（设备包裹密钥）
+    let legacy = null;
+    try {
+      legacy = JSON.parse(localStorage.getItem(LEGACY_SESSION_KEY) || "null");
+    } catch {
+      legacy = null;
+    }
+    if (!legacy?.userKeyB64 || !legacy?.serverUrl || (!legacy?.refreshToken && !legacy?.accessToken)) {
+      showAuthView();
+      return;
+    }
+    if (idleMins > 0 && legacy.lastActiveAt && Date.now() - legacy.lastActiveAt > idleMins * 60000) {
+      clearPersistedWebSession();
+      showAuthView();
+      showToast("空闲超时，网页端已自动锁定");
+      return;
+    }
+    try {
+      const legacyKey = SymmetricCryptoKey.fromB64(legacy.userKeyB64);
+      const session = {
+        userKey: legacyKey,
+        userId: legacy.userId || "",
+        keyId: legacy.keyId || null,
+        email: legacy.email || "",
+        serverUrl: legacy.serverUrl,
+        accessToken: legacy.accessToken || "",
+        refreshToken: legacy.refreshToken || "",
+        tokenExpiresAt: legacy.tokenExpiresAt || 0,
+      };
+      session.wrappedUserKey = await wrapUserKeyForSession(legacyKey);
+      persistWebSession(session);
+      localStorage.removeItem(LEGACY_SESSION_KEY);
+      saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    } catch {
+      clearPersistedWebSession();
+      showAuthView();
+      return;
+    }
+    if (!saved) {
+      showAuthView();
+      return;
+    }
   }
 
   let userKey;
+  let userKeyB64;
   try {
-    userKey = SymmetricCryptoKey.fromB64(saved.userKeyB64);
+    const unwrapped = await openJson(await getDeviceWrapKey(), saved.wrappedUserKey);
+    userKeyB64 = unwrapped?.userKeyB64;
+    if (!userKeyB64) throw new Error("empty");
+    userKey = SymmetricCryptoKey.fromB64(userKeyB64);
   } catch {
     clearPersistedWebSession();
     showAuthView();
@@ -2992,6 +3063,7 @@ async function restoreWebSession() {
 
   state.session = {
     userKey,
+    wrappedUserKey: saved.wrappedUserKey,
     userId: saved.userId || "",
     keyId: saved.keyId || null,
     email: saved.email || "",
