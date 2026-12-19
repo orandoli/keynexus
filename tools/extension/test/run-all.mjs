@@ -16,6 +16,7 @@ const suites = [
   ["端到端（假服务端）", "e2e.test.mjs"],
   ["后台接线（打桩 chrome）", "background.test.mjs"],
   ["Argon2 小参数对照", "debug_argon2.mjs"],
+  ["设备封装与 PIN 加密 (securestore)", "securestore.test.mjs"],
 ];
 
 const results = [];
