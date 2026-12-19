@@ -24,7 +24,7 @@
   async function invoke(cmd, args) {
     switch (cmd) {
       case "http_request": {
-        const req = args || {};
+        const req = args?.req || args || {};
         const r = await fetch(req.url, {
           method: req.method || "GET",
           headers: req.headers || {},

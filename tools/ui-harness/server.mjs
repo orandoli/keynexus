@@ -148,8 +148,13 @@ function injectHtml(absPath, html) {
   }
   if (abs === "/ext/popup.html" || abs === "/ext/options.html") {
     html = html.replace("<head>", '<head>\n<script src="/__harness/chrome-shim.js"></script>');
-    html = html.replace(/(<script[^>]*type="module"[^>]*src="[^"]*"[^>]*><\/script>)/,
+    // ext-boot.js 使用 ESM（import "/ext/background.js"），须保持 type="module"，
+    // 且置于页面模块脚本（popup.js / options.js）之前以保证先执行
+    html = html.replace(/(<script\b[^>]*type="module"[^>]*>)/,
       '<script type="module" src="/__harness/ext-boot.js"></script>\n$1');
+    if (!html.includes("/__harness/ext-boot.js")) {
+      html = html.replace("</body>", '<script type="module" src="/__harness/ext-boot.js"></script>\n</body>');
+    }
     return html;
   }
   return html;
@@ -213,7 +218,7 @@ async function handleApi(req, res, url) {
         id: USER_ID,
         email: EMAIL,
         name: "Demo",
-        key: await encryptText(stretched, userKey.toBase64 ? userKey.toBase64() : userKey.keyB64),
+        key: await encryptBytes(stretched, userKey.key),
         securityStamp: "stamp-1",
         organizations: [],
       },
