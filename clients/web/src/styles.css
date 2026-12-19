@@ -461,6 +461,8 @@ kbd { background: var(--kbd-bg); border: 1px solid var(--line); border-radius: 5
   text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .dl-nav-btn:hover { background: var(--dl-nav-hover); }
+.dl-nav-btn .ic { flex-shrink: 0; }
+.dl-nav-btn span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sidebar-footer {
   flex-shrink: 0;
   border-top: 1px solid var(--line); padding-top: 9px;
